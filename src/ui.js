@@ -1605,7 +1605,7 @@
             </div>
           </div>
 
-          <div style="display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow-y:auto;padding-right:2px;">
+          <div class="filh-progress-list">
             ${chaptersHtml}
           </div>
         </div>

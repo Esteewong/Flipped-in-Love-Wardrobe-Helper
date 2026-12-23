@@ -668,11 +668,23 @@
   gap: 6px;
 }
 
+.filh-progress-list {
+  display: block;
+  max-height: 48vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
 .filh-chapter-group {
   border: 1px solid #ece4f7;
   border-radius: 10px;
-  overflow: hidden;
   background: #fff;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.filh-chapter-group:last-child {
+  margin-bottom: 0;
 }
 
 .filh-chapter-header {
@@ -683,6 +695,7 @@
   padding: 7px 10px;
   background: #f7f4fc;
   border-bottom: 1px solid #ece4f7;
+  border-radius: 10px 10px 0 0;
   font-size: 12px;
   font-weight: 700;
   color: #433261;
