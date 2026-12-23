@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "怦然助手",
+  "version": "1.0.0",
+  "description": "为 outfit.flippedinlove.app 提供本地 Top-6 全局最优算分、时装周与约会涨分自动对比、以及一键加入衣柜功能。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://outfit.flippedinlove.app/*"],
+      "css": ["src/styles.css"],
+      "js": [
+        "src/parser.js",
+        "src/optimizer.js",
+        "src/api.js",
+        "src/ui.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}
