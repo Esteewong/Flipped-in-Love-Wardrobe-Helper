@@ -70,6 +70,36 @@
     return `${prefix} ${raw}`;
   }
 
+  function getDatingStars(score, stage) {
+    if (!stage || (!stage.star1 && !stage.star2 && !stage.star3)) return -1;
+    if (stage.star3 > 0 && score >= stage.star3) return 3;
+    if (stage.star2 > 0 && score >= stage.star2) return 2;
+    if (stage.star1 > 0 && score >= stage.star1) return 1;
+    return 0;
+  }
+
+  function formatStarIcons(n) {
+    if (n < 0) return '';
+    return '★'.repeat(n) + '☆'.repeat(3 - n) + ` ${n}★`;
+  }
+
+  function renderDatingStarLine(oldScore, newScore, stage) {
+    const oldS = getDatingStars(oldScore, stage);
+    const newS = getDatingStars(newScore, stage);
+    if (oldS < 0) return '';
+
+    const s3 = stage.star3 || 0;
+    if (newS > oldS) {
+      const gap = s3 > 0 && newS < 3 ? `，距 3★ 还差 ${(s3 - newScore).toLocaleString()} 分` : '';
+      return `<div style="margin-top:3px;color:#15803d;font-weight:700;">⭐ 星级：${formatStarIcons(oldS)} → ${formatStarIcons(newS)} 🎉 升星！${s3 ? `（3★线 ${s3.toLocaleString()}${gap}）` : ''}</div>`;
+    }
+    if (oldS === 3) {
+      return `<div style="margin-top:3px;color:#6b7280;">⭐ 星级：${formatStarIcons(oldS)} → ${formatStarIcons(newS)}（你目前已经满 3★${s3 ? `，3★线 ${s3.toLocaleString()}` : ''}）</div>`;
+    }
+    const gapText = s3 > 0 ? `，距 3★(${s3.toLocaleString()}) 还差 ${Math.max(0, s3 - newScore).toLocaleString()} 分` : '';
+    return `<div style="margin-top:3px;color:#b45309;font-weight:600;">⭐ 星级：${formatStarIcons(oldS)} → ${formatStarIcons(newS)}（未升星${gapText}）</div>`;
+  }
+
   function extractDressIdFromElement(el) {
     if (!el) return null;
     const img = el.querySelector('img[src*="outfits/"]');
@@ -585,8 +615,11 @@
     }
 
     if (datingUpgrades.length > 0) {
-      datingTabHtml += `<div style="font-weight:600;margin:6px 0 4px;">实测可涨分的带标签约会关卡（共 ${datingUpgrades.length} 关，显示前 15 关，点击可看全套搭配）：</div><div class="filh-list">`;
-      for (const rec of datingUpgrades.slice(0, 15)) {
+      const showLimit = 25;
+      const limitHint =
+        datingUpgrades.length > showLimit ? `，当前显示前 ${showLimit} 关` : '';
+      datingTabHtml += `<div style="font-weight:600;margin:6px 0 4px;">实测可涨分的带标签约会关卡（共 ${datingUpgrades.length} 关${limitHint}，点击可看全套搭配）：</div><div class="filh-list">`;
+      for (const rec of datingUpgrades.slice(0, showLimit)) {
         const partner = Parser.localize(rec.stage.partner);
         const stageName = formatDatingStageName(rec.stage);
         const stText = rec.stage.styles.map(getStyleName).join('+');
@@ -594,6 +627,7 @@
         const star3Tag = rec.crossesStar3
           ? `<span class="filh-chip green" style="margin-left:4px;">⭐ 可冲 3★!</span>`
           : '';
+        const starLineHtml = renderDatingStarLine(rec.baselineScore, rec.withScore, rec.stage);
         datingTabHtml += `
           <div class="filh-row-card filh-clickable" data-open-kind="dl" data-stage-id="${rec.stage.id}">
             <div class="filh-row-top">
@@ -601,8 +635,9 @@
               <span class="filh-delta-pos">+${rec.delta} <small style="color:#625678;font-weight:500">(${rec.baselineScore}→${rec.withScore})</small></span>
             </div>
             <div class="filh-row-sub">
-              要求：${escapeHtml(stText)} | 标签：${escapeHtml(lbText)}<br/>
-              ${escapeHtml(describeOutfitDiff(cand, rec.baselineOutfit, rec.withOutfit))}
+              要求：${escapeHtml(stText)} | 标签：${escapeHtml(lbText)}
+              ${starLineHtml}
+              <div style="margin-top:2px;">${escapeHtml(describeOutfitDiff(cand, rec.baselineOutfit, rec.withOutfit))}</div>
             </div>
             <div class="filh-row-hint">👆 点击查看最高分全部 13 部位搭配 ▸</div>
           </div>
@@ -616,12 +651,14 @@
       for (const rec of datingClosest) {
         const partner = Parser.localize(rec.stage.partner);
         const stageName = formatDatingStageName(rec.stage);
+        const starLineHtml = renderDatingStarLine(rec.baselineScore, rec.withScore, rec.stage);
         datingTabHtml += `
           <div class="filh-row-card filh-clickable" data-open-kind="dl" data-stage-id="${rec.stage.id}">
             <div class="filh-row-top">
               <span>${escapeHtml(partner)} ${escapeHtml(stageName)}</span>
               <span class="filh-delta-neg">${rec.delta === 0 ? '持平 (0)' : rec.delta} <small>(${rec.baselineScore} vs ${rec.withScore})</small></span>
             </div>
+            <div class="filh-row-sub">${starLineHtml}</div>
             <div class="filh-row-hint">👆 点击查看最高分全部 13 部位搭配 ▸</div>
           </div>
         `;
@@ -1065,6 +1102,20 @@
         })
         .join('');
 
+      const activeDlStage =
+        category === 'dl'
+          ? state.siteData.datingLevels.find((x) => x.id === selectedDlId)
+          : null;
+      let drawerStarHtml = '';
+      if (activeDlStage && (activeDlStage.star1 || activeDlStage.star2 || activeDlStage.star3)) {
+        const curStars = getDatingStars(displayScore, activeDlStage);
+        drawerStarHtml = `
+          <div style="font-weight:600;font-size:12px;margin-top:4px;">
+            ⭐ 当前评星：${formatStarIcons(curStars)} ｜ 分数线：1★ ${activeDlStage.star1.toLocaleString()} · 2★ ${activeDlStage.star2.toLocaleString()} · 3★ ${activeDlStage.star3.toLocaleString()}
+          </div>
+        `;
+      }
+
       drawer.innerHTML = `
         <div class="filh-drawer-header">
           <h3>⚡ 13 部位全局最优搭配（精确 Top-6 算分）</h3>
@@ -1092,6 +1143,7 @@
             <div style="font-weight:500;font-size:12px;margin-top:4px;">
               风格：${escapeHtml(stylesStr)} ｜ 标签：${escapeHtml(labelsStr)}
             </div>
+            ${drawerStarHtml}
           </div>
 
           ${
