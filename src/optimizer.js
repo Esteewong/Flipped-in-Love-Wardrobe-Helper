@@ -653,6 +653,7 @@
         maxFwDelta: full.maxFwDelta,
         ownPureDelta: full.ownPureEval.delta,
         datingCount: full.datingUpgrades.length,
+        maxDatingStageDelta: full.maxDatingStageDelta,
         maxDatingDelta: full.maxDatingDelta,
         ownLabelDelta: full.ownLabels.length > 0 ? full.ownLabelEval.delta : 0,
         isWorthBuying: full.isWorthBuying

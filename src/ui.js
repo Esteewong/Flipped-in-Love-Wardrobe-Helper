@@ -366,6 +366,7 @@
     const filter = state.settings.scanFilter;
     let totalUnowned = 0;
     let worthCount = 0;
+    let bonusCount = 0;
     let fwWorthCount = 0;
     let datingWorthCount = 0;
 
@@ -398,16 +399,18 @@
       const summary = state.evaluator.evaluateItemSummary(dressid);
       if (!summary) return;
 
-      const fwGain = Math.max(summary.maxFwDelta, summary.ownPureDelta > 0 ? summary.ownPureDelta : 0);
-      const datingGain = summary.maxDatingDelta;
+      const realFw = summary.maxFwDelta;
+      const realDating = summary.maxDatingStageDelta;
+      const selfPure = summary.ownPureDelta > 0 ? summary.ownPureDelta : 0;
+      const selfLabel = summary.ownLabelDelta > 0 ? summary.ownLabelDelta : 0;
 
-      let showFw = fwGain > 0;
-      let showDating = datingGain > 0;
-      if (filter === 'fw') showDating = false;
-      if (filter === 'dating') showFw = false;
+      const showFw = filter !== 'dating' && realFw > 0;
+      const showDating = filter !== 'fw' && realDating > 0;
+      const showSelfBonus =
+        (filter !== 'dating' && selfPure > 0) || (filter !== 'fw' && selfLabel > 0);
 
-      if (fwGain > 0) fwWorthCount++;
-      if (datingGain > 0) datingWorthCount++;
+      if (realFw > 0) fwWorthCount++;
+      if (realDating > 0) datingWorthCount++;
 
       const badge = document.createElement('div');
       badge.className = 'filh-card-badge';
@@ -416,17 +419,25 @@
         worthCount++;
         badge.classList.add('both');
         badge.textContent = '双涨';
-        badge.title = `时装周 +${fwGain} / 约会 +${datingGain}`;
+        badge.title = `时装周 +${realFw} / 约会关卡 +${realDating}`;
       } else if (showFw) {
         worthCount++;
         badge.classList.add('fw');
         badge.textContent = '时装周';
-        badge.title = `时装周最高 +${fwGain}`;
+        badge.title = `时装周最高 +${realFw}`;
       } else if (showDating) {
         worthCount++;
         badge.classList.add('dating');
         badge.textContent = '约会';
-        badge.title = `约会最高 +${datingGain}`;
+        badge.title = `约会关卡最高 +${realDating}`;
+      } else if (showSelfBonus) {
+        bonusCount++;
+        badge.classList.add('bonus');
+        badge.textContent = '加分';
+        const tipParts = [];
+        if (selfPure > 0) tipParts.push(`自身纯风格 +${selfPure}`);
+        if (selfLabel > 0) tipParts.push(`自身风格+标签 +${selfLabel}`);
+        badge.title = `现有主题/关卡无涨分，但${tipParts.join('、')}`;
       } else {
         badge.classList.add('skip');
         badge.textContent = '已有平替';
@@ -436,7 +447,8 @@
     });
 
     const elapsed = Math.round(performance.now() - t0);
-    state.lastScanSummary = `已扫描 ${totalUnowned} 件未拥有（${elapsed}ms）：${worthCount} 件可涨分（时装周 ${fwWorthCount} / 约会 ${datingWorthCount}），${totalUnowned - worthCount} 件已有平替`;
+    const skipCount = totalUnowned - worthCount - bonusCount;
+    state.lastScanSummary = `已扫描 ${totalUnowned} 件未拥有（${elapsed}ms）：实战涨分 ${worthCount} 件（时装周 ${fwWorthCount} / 约会 ${datingWorthCount}），仅自身加分 ${bonusCount} 件，已有平替 ${skipCount} 件`;
     renderToolbar();
   }
 
@@ -469,6 +481,7 @@
       datingUpgrades,
       datingClosest,
       maxFwDelta,
+      maxDatingStageDelta,
       maxDatingDelta,
       isWorthBuying
     } = evalData;
@@ -476,15 +489,28 @@
     const top2Text = ownTop2Styles.map(getStyleName).join(' + ');
     const labelsText = ownLabels.length > 0 ? ownLabels.map(getLabelName).join('、') : '无标签';
 
+    const hasRealUpgrade = fwUpgrades.length > 0 || datingUpgrades.length > 0;
+    const hasOnlySelfBonus =
+      !hasRealUpgrade &&
+      (ownPureEval.delta > 0 || (ownLabels.length > 0 && ownLabelEval.delta > 0));
+
     // Verdict banner
-    let verdictClass = owned ? 'owned' : isWorthBuying ? 'buy' : 'skip';
+    let verdictClass = owned
+      ? 'owned'
+      : hasRealUpgrade
+      ? 'buy'
+      : hasOnlySelfBonus
+      ? 'bonus'
+      : 'skip';
     let verdictTitle = '';
     if (owned) {
       verdictTitle = '✅ 你已拥有这件服饰（以下为当前配装强度参考）';
     } else if (!state.loggedIn) {
       verdictTitle = '⚠️ 尚未登录账号：请先登录网站账号以对比你自己的衣柜';
-    } else if (isWorthBuying) {
+    } else if (hasRealUpgrade) {
       verdictTitle = '🟢 建议入手！装进整套 13 部位后可打破你当前衣柜最高分';
+    } else if (hasOnlySelfBonus) {
+      verdictTitle = '🟠 仅自身主风格(+标签)加分：现有时装周主题与约会关卡均无涨分，可按需备选';
     } else {
       verdictTitle = '⚪ 可以省钱：全部 64 个时装周主题、约会关卡及自身主风格+标签均无提升';
     }
@@ -493,14 +519,14 @@
       fwUpgrades.length > 0
         ? `<span class="filh-chip green">🏆 时装周：${fwUpgrades.length} 主题涨分 (最高 +${maxFwDelta})</span>`
         : ownPureEval.delta > 0
-        ? `<span class="filh-chip green">🏆 纯主风格：+${ownPureEval.delta}</span>`
+        ? `<span class="filh-chip amber">✨ 自身纯风格：+${ownPureEval.delta}</span>`
         : `<span class="filh-chip gray">🏆 时装周：无提升</span>`;
 
     const datingChip =
-      maxDatingDelta > 0
-        ? `<span class="filh-chip pink">💕 约会/标签：${
-            datingUpgrades.length > 0 ? `${datingUpgrades.length} 关涨分 · ` : ''
-          }最高 +${maxDatingDelta}</span>`
+      datingUpgrades.length > 0
+        ? `<span class="filh-chip pink">💕 约会关卡：${datingUpgrades.length} 关涨分 (最高 +${maxDatingStageDelta})</span>`
+        : ownLabels.length > 0 && ownLabelEval.delta > 0
+        ? `<span class="filh-chip amber">✨ 自身风格+标签：+${ownLabelEval.delta}</span>`
         : `<span class="filh-chip gray">💕 约会/标签：无提升</span>`;
 
     // Default active tab: if FW upgrades exist -> 'fw', else if Dating upgrades exist -> 'dating', else 'fw'
