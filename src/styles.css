@@ -328,6 +328,16 @@
 .filh-chip.purple { background: #ede9fe; color: #5b21b6; }
 .filh-chip.amber { background: #fef3c7; color: #92400e; }
 
+.filh-hl {
+  display: inline-block;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-weight: 700;
+}
+
 .filh-tabs {
   display: flex;
   gap: 6px;

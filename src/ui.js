@@ -657,7 +657,7 @@
               <span class="filh-delta-pos">+${rec.delta} <small style="color:#625678;font-weight:500">(${rec.baselineScore}→${rec.withScore})</small></span>
             </div>
             <div class="filh-row-sub">
-              要求：${escapeHtml(stText)} | 标签：${escapeHtml(lbText)}
+              要求：${escapeHtml(stText)} | <span class="filh-hl">标签：${escapeHtml(lbText)}</span>
               ${starLineHtml}
               <div style="margin-top:2px;">${escapeHtml(describeOutfitDiff(cand, rec.baselineOutfit, rec.withOutfit))}</div>
             </div>
@@ -1132,8 +1132,8 @@
       if (activeDlStage && (activeDlStage.star1 || activeDlStage.star2 || activeDlStage.star3)) {
         const curStars = getDatingStars(displayScore, activeDlStage);
         drawerStarHtml = `
-          <div style="font-weight:600;font-size:12px;margin-top:4px;">
-            ⭐ 当前评星：${formatStarIcons(curStars)} ｜ 分数线：1★ ${activeDlStage.star1.toLocaleString()} · 2★ ${activeDlStage.star2.toLocaleString()} · 3★ ${activeDlStage.star3.toLocaleString()}
+          <div style="font-weight:600;font-size:12px;margin-top:6px;">
+            ⭐ 当前评星：${formatStarIcons(curStars)} ｜ <span class="filh-hl">分数线：1★ ${activeDlStage.star1.toLocaleString()} · 2★ ${activeDlStage.star2.toLocaleString()} · 3★ ${activeDlStage.star3.toLocaleString()}</span>
           </div>
         `;
       }
@@ -1162,8 +1162,12 @@
               <span>${escapeHtml(activeTitle)}</span>
               <span style="font-size:17px;">${showingWithCand ? '试穿综合分' : '最高综合分'}：<b>${displayScore.toLocaleString()}</b></span>
             </div>
-            <div style="font-weight:500;font-size:12px;margin-top:4px;">
-              风格：${escapeHtml(stylesStr)} ｜ 标签：${escapeHtml(labelsStr)}
+            <div style="font-weight:500;font-size:12px;margin-top:5px;">
+              风格：${escapeHtml(stylesStr)} ｜ ${
+                activeLabels.length > 0
+                  ? `<span class="filh-hl">标签：${escapeHtml(labelsStr)}</span>`
+                  : `标签：${escapeHtml(labelsStr)}`
+              }
             </div>
             ${drawerStarHtml}
           </div>
