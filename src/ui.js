@@ -80,7 +80,7 @@
 
   function formatStarIcons(n) {
     if (n < 0) return '';
-    return '★'.repeat(n) + '☆'.repeat(3 - n) + ` ${n}★`;
+    return `${n}★`;
   }
 
   function renderDatingStarLine(oldScore, newScore, stage) {
@@ -88,16 +88,12 @@
     const newS = getDatingStars(newScore, stage);
     if (oldS < 0) return '';
 
-    const s3 = stage.star3 || 0;
-    if (newS > oldS) {
-      const gap = s3 > 0 && newS < 3 ? `，距 3★ 还差 ${(s3 - newScore).toLocaleString()} 分` : '';
-      return `<div style="margin-top:3px;color:#15803d;font-weight:700;">⭐ 星级：${formatStarIcons(oldS)} → ${formatStarIcons(newS)} 🎉 升星！${s3 ? `（3★线 ${s3.toLocaleString()}${gap}）` : ''}</div>`;
-    }
+    const s3Text = stage.star3 ? `，3★线 ${stage.star3.toLocaleString()}` : '';
     if (oldS === 3) {
-      return `<div style="margin-top:3px;color:#6b7280;">⭐ 星级：${formatStarIcons(oldS)} → ${formatStarIcons(newS)}（你目前已经满 3★${s3 ? `，3★线 ${s3.toLocaleString()}` : ''}）</div>`;
+      return `<div style="margin-top:3px;color:#6b7280;">⭐ 星级：${oldS}★ → ${newS}★（已满 3★${s3Text}）</div>`;
     }
-    const gapText = s3 > 0 ? `，距 3★(${s3.toLocaleString()}) 还差 ${Math.max(0, s3 - newScore).toLocaleString()} 分` : '';
-    return `<div style="margin-top:3px;color:#b45309;font-weight:600;">⭐ 星级：${formatStarIcons(oldS)} → ${formatStarIcons(newS)}（未升星${gapText}）</div>`;
+    const color = newS > oldS ? '#15803d' : '#b45309';
+    return `<div style="margin-top:3px;color:${color};font-weight:700;">⭐ 星级：${oldS}★ → ${newS}★（未满 3★${s3Text}）</div>`;
   }
 
   function extractDressIdFromElement(el) {
