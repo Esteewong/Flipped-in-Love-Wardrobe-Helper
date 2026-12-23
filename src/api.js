@@ -12,11 +12,13 @@
 
   const API_BASE = 'https://api.flippedinlove.app';
   const SETTINGS_KEY = 'fil_helper_settings_v1';
+  const CLEARED_KEY = 'fil_helper_cleared_stages_v1';
 
   const DEFAULT_SETTINGS = {
     readOnly: false, // Mode B default: allow single-click add/remove; user can toggle ON anytime
     scanFilter: 'all', // 'all' | 'fw' | 'dating'
-    collapsed: false
+    collapsed: false,
+    focusUncleared: false // When true, dating scan & badges focus only on stages NOT yet 3-starred
   };
 
   function loadSettings() {
@@ -31,6 +33,61 @@
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     } catch (_) {}
+  }
+
+  function loadClearedStages() {
+    try {
+      const raw = localStorage.getItem(CLEARED_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const ids = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.clearedIds) ? parsed.clearedIds : [];
+        return new Set(ids.map(Number).filter((n) => !Number.isNaN(n)));
+      }
+    } catch (_) {}
+    return new Set();
+  }
+
+  function saveClearedStages(clearedSet) {
+    try {
+      const payload = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        clearedIds: Array.from(clearedSet).map(Number).sort((a, b) => a - b)
+      };
+      localStorage.setItem(CLEARED_KEY, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function buildProgressExportJson(clearedSet, settings) {
+    return JSON.stringify(
+      {
+        app: 'FiL-Pengran-Helper',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        focusUncleared: !!(settings && settings.focusUncleared),
+        clearedCount: clearedSet.size,
+        clearedIds: Array.from(clearedSet).map(Number).sort((a, b) => a - b)
+      },
+      null,
+      2
+    );
+  }
+
+  function parseProgressImportJson(text) {
+    const parsed = JSON.parse(text);
+    const ids = Array.isArray(parsed)
+      ? parsed
+      : parsed && Array.isArray(parsed.clearedIds)
+      ? parsed.clearedIds
+      : null;
+    if (!ids) {
+      throw new Error('文件格式不正确：找不到 clearedIds 列表');
+    }
+    return {
+      clearedIds: new Set(ids.map(Number).filter((n) => !Number.isNaN(n))),
+      focusUncleared:
+        parsed && typeof parsed.focusUncleared === 'boolean' ? parsed.focusUncleared : null
+    };
   }
 
   function getJwt() {
@@ -133,6 +190,10 @@
   FIL.Api = {
     loadSettings,
     saveSettings,
+    loadClearedStages,
+    saveClearedStages,
+    buildProgressExportJson,
+    parseProgressImportJson,
     getJwt,
     fetchWardrobe,
     mutateWardrobe

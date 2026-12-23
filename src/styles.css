@@ -628,3 +628,150 @@
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   pointer-events: none;
 }
+
+/* 3-Star Progress Manager Styles */
+.filh-focus-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  margin-bottom: 8px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: #4c1d95;
+}
+
+.filh-focus-banner.active {
+  background: #fdf2f8;
+  border-color: #fbcfe8;
+  color: #9d174d;
+}
+
+.filh-progress-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: #f8f5fc;
+  border: 1px solid #e6dbf5;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.filh-progress-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filh-chapter-group {
+  border: 1px solid #ece4f7;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.filh-chapter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: #f7f4fc;
+  border-bottom: 1px solid #ece4f7;
+  font-size: 12px;
+  font-weight: 700;
+  color: #433261;
+}
+
+.filh-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid #f3eef9;
+  font-size: 12px;
+}
+
+.filh-stage-row:last-child {
+  border-bottom: none;
+}
+
+.filh-stage-row.cleared {
+  background: #fafaf9;
+  color: #6b7280;
+}
+
+.filh-stage-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.filh-stage-left input[type="checkbox"] {
+  margin-top: 2px;
+  width: 15px;
+  height: 15px;
+  accent-color: #6d4aff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.filh-stage-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.filh-stage-title {
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.filh-stage-sub {
+  font-size: 11px;
+  color: #6b5e82;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.filh-stage-score {
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.filh-stage-score.star3 { color: #15803d; }
+.filh-stage-score.under3 { color: #b45309; }
+
+.filh-pill-filter {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.filh-pill-btn {
+  border: 1px solid #ddd0ee;
+  background: #fff;
+  color: #5b4c73;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filh-pill-btn.active {
+  background: #6d4aff;
+  border-color: #6d4aff;
+  color: #fff;
+}

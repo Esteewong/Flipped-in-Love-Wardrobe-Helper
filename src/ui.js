@@ -20,11 +20,25 @@
     siteData: null,
     loggedIn: false,
     ownedIds: new Set(),
+    clearedIds: Api.loadClearedStages(),
     evaluator: null,
     settings: Api.loadSettings(),
     lastScanSummary: '',
     currentPath: location.pathname
   };
+
+  function syncStageProgress() {
+    Api.saveClearedStages(state.clearedIds);
+    Api.saveSettings(state.settings);
+    if (state.evaluator) {
+      state.evaluator.setStageProgress(state.clearedIds, state.settings.focusUncleared);
+    }
+    renderToolbar();
+    if (document.querySelector('.filh-card-badge')) {
+      scanExplorePage();
+    }
+    refreshOpenModalPanel();
+  }
 
   function escapeHtml(str) {
     return String(str == null ? '' : str)
@@ -261,6 +275,14 @@
           }
         </div>
 
+        <button class="filh-btn filh-btn-secondary" style="width:100%;" data-action="open-progress" ${!state.ready ? 'disabled' : ''}>
+          📋 约会三星进度${
+            state.siteData && state.siteData.datingLevels.length > 0
+              ? `（已3★ ${state.clearedIds.size}/${state.siteData.datingLevels.length}）`
+              : ''
+          }
+        </button>
+
         ${
           isExplore
             ? `
@@ -275,6 +297,11 @@
         `
             : ''
         }
+
+        <label class="filh-toggle-row" title="开启后，图鉴扫页与详情弹窗的约会判断只聚焦你尚未 3★ 通关的关卡">
+          <span>🎯 约会仅聚焦未三星关卡</span>
+          <input type="checkbox" data-action="toggle-focus-uncleared" ${state.settings.focusUncleared ? 'checked' : ''} />
+        </label>
 
         <label class="filh-toggle-row" title="开启后绝不向网站发送任何新增/删除衣柜请求，100%纯本地只读算分">
           <span>🔒 只读安全模式（禁止改衣柜）</span>
@@ -316,6 +343,24 @@
     const candBtn = toolbarEl.querySelector('[data-action="annotate-candidates"]');
     if (candBtn) {
       candBtn.onclick = () => annotateTagExplorerCandidates(true);
+    }
+
+    const progBtn = toolbarEl.querySelector('[data-action="open-progress"]');
+    if (progBtn) {
+      progBtn.onclick = () => openProgressDrawer();
+    }
+
+    const focusCheck = toolbarEl.querySelector('[data-action="toggle-focus-uncleared"]');
+    if (focusCheck) {
+      focusCheck.onchange = (e) => {
+        state.settings.focusUncleared = !!e.target.checked;
+        syncStageProgress();
+        showToast(
+          state.settings.focusUncleared
+            ? '🎯 已开启「约会仅聚焦未三星关卡」'
+            : '已切换为显示全部带标签约会关卡'
+        );
+      };
     }
 
     const filterSel = toolbarEl.querySelector('[data-action="scan-filter"]');
@@ -617,6 +662,16 @@
     // Tab 2: Dating / Label-matching scenarios
     let datingTabHtml = '';
     datingTabHtml += `
+      <div class="filh-focus-banner ${state.settings.focusUncleared ? 'active' : ''}">
+        <span>${
+          state.settings.focusUncleared
+            ? `🎯 已开启「仅看未三星约会关卡」（已过滤 ${state.clearedIds.size} 个已3★关）`
+            : `📋 当前显示全部带标签约会关卡（未三星优先置顶）`
+        }</span>
+        <button class="filh-btn filh-btn-secondary" style="padding:3px 8px;font-size:11px;flex-shrink:0;" data-action="modal-open-progress">管理三星进度</button>
+      </div>
+    `;
+    datingTabHtml += `
       <div class="filh-row-card filh-clickable" data-open-kind="custom" data-styles="${ownTop2Styles.join(',')}" data-labels="${ownLabels.join(',')}" data-title="${escapeHtml(`主风格+标签：${top2Text} · ${labelsText}`)}" style="background:#fdf2f8;border-color:#fbcfe8;margin-bottom:7px;">
         <div class="filh-row-top">
           <span>🏷️ 自身主风格 + 标签测试（${escapeHtml(top2Text)} · ${escapeHtml(labelsText)}）</span>
@@ -640,24 +695,34 @@
       const showLimit = 25;
       const limitHint =
         datingUpgrades.length > showLimit ? `，当前显示前 ${showLimit} 关` : '';
-      datingTabHtml += `<div style="font-weight:600;margin:6px 0 4px;">实测可涨分的带标签约会关卡（共 ${datingUpgrades.length} 关${limitHint}，点击可看全套搭配）：</div><div class="filh-list">`;
+      const listScopeText = state.settings.focusUncleared
+        ? '实测可涨分的未三星约会关卡'
+        : '实测可涨分的带标签约会关卡';
+      datingTabHtml += `<div style="font-weight:600;margin:6px 0 4px;">${listScopeText}（共 ${datingUpgrades.length} 关${limitHint}，点击可看全套搭配）：</div><div class="filh-list">`;
       for (const rec of datingUpgrades.slice(0, showLimit)) {
         const partner = Parser.localize(rec.stage.partner);
         const stageName = formatDatingStageName(rec.stage);
         const stText = rec.stage.styles.map(getStyleName).join('+');
         const lbText = rec.stage.labels.map(getLabelName).join('、');
+        const lbHtml =
+          rec.stage.labels.length > 0
+            ? `<span class="filh-hl">标签：${escapeHtml(lbText)}</span>`
+            : '';
         const star3Tag = rec.crossesStar3
           ? `<span class="filh-chip green" style="margin-left:4px;">⭐ 可冲 3★!</span>`
+          : '';
+        const clearedTag = rec.isCleared
+          ? `<span class="filh-chip gray" style="margin-left:4px;">✅ 已三星</span>`
           : '';
         const starLineHtml = renderDatingStarLine(rec.baselineScore, rec.withScore, rec.stage);
         datingTabHtml += `
           <div class="filh-row-card filh-clickable" data-open-kind="dl" data-stage-id="${rec.stage.id}">
             <div class="filh-row-top">
-              <span>💕 ${escapeHtml(partner)} ${escapeHtml(stageName)} ${star3Tag}</span>
+              <span>💕 ${escapeHtml(partner)} ${escapeHtml(stageName)} ${star3Tag}${clearedTag}</span>
               <span class="filh-delta-pos">+${rec.delta} <small style="color:#625678;font-weight:500">(${rec.baselineScore}→${rec.withScore})</small></span>
             </div>
             <div class="filh-row-sub">
-              要求：${escapeHtml(stText)}<span class="filh-hl">标签：${escapeHtml(lbText)}</span>
+              要求：${escapeHtml(stText)}${lbHtml}
               ${starLineHtml}
               <div style="margin-top:2px;">${escapeHtml(describeOutfitDiff(cand, rec.baselineOutfit, rec.withOutfit))}</div>
             </div>
@@ -666,18 +731,24 @@
         `;
       }
       datingTabHtml += `</div>`;
-    } else if (ownLabels.length === 0) {
+    } else if (!state.settings.focusUncleared && ownLabels.length === 0) {
       datingTabHtml += `<div style="color:#6b7280;margin-top:6px;">这件服饰没有特殊标签，主要看「时装周（纯风格）」表现即可。</div>`;
     } else {
-      datingTabHtml += `<div style="color:#6b7280;margin:4px 0 6px;">在现有已收录的带标签约会关卡中，该服饰均无额外涨分。最接近的关卡（点击可看全套搭配）：</div><div class="filh-list">`;
+      const emptyMsg = state.settings.focusUncleared
+        ? '在你尚未 3★ 通关的约会关卡中，该服饰均无额外涨分。最接近的未三星关卡（点击可看全套搭配）：'
+        : '在现有已收录的带标签约会关卡中，该服饰均无额外涨分。最接近的关卡（点击可看全套搭配）：';
+      datingTabHtml += `<div style="color:#6b7280;margin:4px 0 6px;">${emptyMsg}</div><div class="filh-list">`;
       for (const rec of datingClosest) {
         const partner = Parser.localize(rec.stage.partner);
         const stageName = formatDatingStageName(rec.stage);
+        const clearedTag = rec.isCleared
+          ? `<span class="filh-chip gray" style="margin-left:4px;">✅ 已三星</span>`
+          : '';
         const starLineHtml = renderDatingStarLine(rec.baselineScore, rec.withScore, rec.stage);
         datingTabHtml += `
           <div class="filh-row-card filh-clickable" data-open-kind="dl" data-stage-id="${rec.stage.id}">
             <div class="filh-row-top">
-              <span>${escapeHtml(partner)} ${escapeHtml(stageName)}</span>
+              <span>${escapeHtml(partner)} ${escapeHtml(stageName)} ${clearedTag}</span>
               <span class="filh-delta-neg">${rec.delta === 0 ? '持平 (0)' : rec.delta} <small>(${rec.baselineScore} vs ${rec.withScore})</small></span>
             </div>
             <div class="filh-row-sub">${starLineHtml}</div>
@@ -771,6 +842,12 @@
         }
       };
     });
+
+    // Wire progress manager button inside modal
+    const modalProgBtn = panel.querySelector('[data-action="modal-open-progress"]');
+    if (modalProgBtn) {
+      modalProgBtn.onclick = () => openProgressDrawer();
+    }
 
     // Wire wardrobe toggle
     const toggleBtn = panel.querySelector('[data-action="modal-wardrobe-toggle"]');
@@ -896,7 +973,7 @@
   function openOptimalDrawer(opts = {}) {
     if (!state.ready || !state.evaluator) return;
 
-    const existing = document.querySelector('.filh-drawer-backdrop');
+    const existing = document.querySelector('.filh-optimal-backdrop');
     if (existing) existing.remove();
 
     const partnerOrder = [400001, 400002, 400003, 400004];
@@ -968,7 +1045,7 @@
     }
 
     const backdrop = document.createElement('div');
-    backdrop.className = 'filh-drawer-backdrop';
+    backdrop.className = 'filh-drawer-backdrop filh-optimal-backdrop';
     backdrop.onclick = (e) => {
       if (e.target === backdrop) backdrop.remove();
     };
@@ -1310,6 +1387,331 @@
     renderDrawerContent();
   }
 
+  // ==================== 3-Star Progress Manager Drawer ====================
+
+  function openProgressDrawer() {
+    if (!state.ready || !state.evaluator) return;
+
+    const existing = document.querySelector('.filh-progress-backdrop');
+    if (existing) existing.remove();
+
+    const partnerOrder = [400001, 400002, 400003, 400004];
+    const partnerLabels = {
+      400001: '关存',
+      400002: '顾星尘',
+      400003: '言一驰',
+      400004: '夏木'
+    };
+
+    // Compute live wardrobe score & stars for every dating stage once (< 35ms)
+    const progressList = state.evaluator.scanAllDatingProgress();
+    const progressById = new Map();
+    for (const p of progressList) progressById.set(p.stage.id, p);
+
+    let activePartner = 400001;
+    let filterMode = state.clearedIds.size > 0 ? 'uncleared' : 'all'; // 'uncleared' | 'all' | 'cleared'
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'filh-drawer-backdrop filh-progress-backdrop';
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) backdrop.remove();
+    };
+
+    const drawer = document.createElement('div');
+    drawer.className = 'filh-drawer';
+    drawer.style.width = 'min(760px, 96vw)';
+    backdrop.appendChild(drawer);
+    document.body.appendChild(backdrop);
+
+    // Hidden file input for importing progress JSON
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.style.display = 'none';
+    backdrop.appendChild(fileInput);
+
+    fileInput.onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const imported = Api.parseProgressImportJson(text);
+        state.clearedIds = imported.clearedIds;
+        if (imported.focusUncleared !== null) {
+          state.settings.focusUncleared = imported.focusUncleared;
+        }
+        syncStageProgress();
+        showToast(`📥 已成功导入三星进度：共 ${state.clearedIds.size} 关已三星！`);
+        renderProgressBody();
+      } catch (err) {
+        showToast('❌ 导入失败：' + (err.message || 'JSON 格式错误'));
+      } finally {
+        fileInput.value = '';
+      }
+    };
+
+    function triggerExportJson() {
+      const jsonStr = Api.buildProgressExportJson(state.clearedIds, state.settings);
+      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const d = new Date();
+      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+      a.href = url;
+      a.download = `pengran-3star-progress-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`📤 已导出进度文件（已三星 ${state.clearedIds.size} 关）`);
+    }
+
+    function renderProgressBody() {
+      const allStages = state.siteData.datingLevels;
+      const totalAll = allStages.length;
+      const clearedAll = allStages.filter((dl) => state.clearedIds.has(dl.id)).length;
+      const unclearedAll = totalAll - clearedAll;
+
+      // Per-partner tab stats
+      const partnerTabsHtml = partnerOrder
+        .map((pid) => {
+          const list = allStages.filter((dl) => dl.prinid === pid);
+          const done = list.filter((dl) => state.clearedIds.has(dl.id)).length;
+          return `
+            <button class="filh-tab ${activePartner === pid ? 'active' : ''}" data-action="prog-partner" data-pid="${pid}">
+              ${escapeHtml(partnerLabels[pid])} (${done}/${list.length})
+            </button>
+          `;
+        })
+        .join('');
+
+      const partnerStages = allStages
+        .filter((dl) => dl.prinid === activePartner)
+        .sort((a, b) => a.mapid - b.mapid || a.stageid - b.stageid);
+
+      const pCleared = partnerStages.filter((dl) => state.clearedIds.has(dl.id)).length;
+      const pUncleared = partnerStages.length - pCleared;
+
+      const filtered = partnerStages.filter((dl) => {
+        const isC = state.clearedIds.has(dl.id);
+        if (filterMode === 'uncleared') return !isC;
+        if (filterMode === 'cleared') return isC;
+        return true;
+      });
+
+      // Group filtered stages by chapter (mapid)
+      const chaptersMap = new Map();
+      for (const dl of filtered) {
+        if (!chaptersMap.has(dl.mapid)) chaptersMap.set(dl.mapid, []);
+        chaptersMap.get(dl.mapid).push(dl);
+      }
+
+      let chaptersHtml = '';
+      if (filtered.length === 0) {
+        chaptersHtml = `<div style="text-align:center;color:#6b7280;padding:24px 0;">${
+          filterMode === 'uncleared'
+            ? '🎉 太棒了！当前角色的关卡已经全部标为三星通关啦！'
+            : '当前筛选下没有关卡。'
+        }</div>`;
+      } else {
+        for (const [mapid, list] of chaptersMap.entries()) {
+          const allInChapter = partnerStages.filter((dl) => dl.mapid === mapid);
+          const doneInChapter = allInChapter.filter((dl) => state.clearedIds.has(dl.id)).length;
+          const allChapterCleared = doneInChapter === allInChapter.length;
+
+          const rowsHtml = list
+            .map((dl) => {
+              const isC = state.clearedIds.has(dl.id);
+              const prog = progressById.get(dl.id);
+              const stText = dl.styles.map(getStyleName).join(' + ');
+              const lbHtml =
+                dl.labels.length > 0
+                  ? `<span class="filh-hl">标签：${escapeHtml(dl.labels.map(getLabelName).join('、'))}</span>`
+                  : '';
+
+              let scoreHtml = '';
+              if (prog) {
+                if (prog.stars === 3) {
+                  scoreHtml = `<div class="filh-stage-score star3">衣柜可 3★<br/><small style="font-weight:500;">${prog.score.toLocaleString()} / ${dl.star3.toLocaleString()}</small></div>`;
+                } else {
+                  scoreHtml = `<div class="filh-stage-score under3">衣柜 ${prog.stars}★<br/><small style="font-weight:500;">差 ${prog.gapTo3.toLocaleString()} 分满3★</small></div>`;
+                }
+              }
+
+              return `
+                <div class="filh-stage-row ${isC ? 'cleared' : ''}">
+                  <label class="filh-stage-left">
+                    <input type="checkbox" data-action="toggle-stage" data-stage-id="${dl.id}" ${isC ? 'checked' : ''} />
+                    <div class="filh-stage-info">
+                      <div class="filh-stage-title">${escapeHtml(formatDatingStageName(dl))}</div>
+                      <div class="filh-stage-sub">${escapeHtml(stText)}${lbHtml}</div>
+                    </div>
+                  </label>
+                  ${scoreHtml}
+                  <button class="filh-btn filh-btn-secondary" style="padding:4px 8px;font-size:11px;flex-shrink:0;" data-action="prog-open-stage" data-stage-id="${dl.id}">搭配 ▸</button>
+                </div>
+              `;
+            })
+            .join('');
+
+          chaptersHtml += `
+            <div class="filh-chapter-group">
+              <div class="filh-chapter-header">
+                <span>第 ${mapid} 章（已三星 ${doneInChapter} / ${allInChapter.length}）</span>
+                <button class="filh-btn filh-btn-secondary" style="padding:3px 8px;font-size:11px;" data-action="toggle-chapter" data-mapid="${mapid}" data-mark="${allChapterCleared ? '0' : '1'}">
+                  ${allChapterCleared ? '取消本章' : '本章全标三星'}
+                </button>
+              </div>
+              ${rowsHtml}
+            </div>
+          `;
+        }
+      }
+
+      drawer.innerHTML = `
+        <div class="filh-drawer-header">
+          <h3>📋 约会三星通关进度管理（1★/2★ 均计为未通关）</h3>
+          <button class="filh-drawer-close" data-action="close">×</button>
+        </div>
+        <div class="filh-drawer-body">
+          <div class="filh-progress-summary">
+            <div>
+              <div style="font-weight:700;font-size:13.5px;">总进度：已三星 ${clearedAll} / ${totalAll} 关（还差 <span style="color:#b45309;">${unclearedAll}</span> 关待三星）</div>
+              <label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:#4c1d95;font-weight:600;cursor:pointer;">
+                <input type="checkbox" data-action="prog-toggle-focus" ${state.settings.focusUncleared ? 'checked' : ''} />
+                🎯 开启「约会仅聚焦未三星关卡」（扫页角标 & 弹窗只看未三星）
+              </label>
+            </div>
+            <div class="filh-progress-actions">
+              <button class="filh-btn filh-btn-primary" data-action="auto-detect-3star" title="用你当前衣柜分数自动勾选所有已达 3★ 线的关卡">⚡ 按衣柜自动识别 3★</button>
+              <button class="filh-btn filh-btn-secondary" data-action="export-progress">📤 导出进度</button>
+              <button class="filh-btn filh-btn-secondary" data-action="import-progress">📥 导入进度</button>
+            </div>
+          </div>
+
+          <div class="filh-tabs" style="margin-bottom:0;">${partnerTabsHtml}</div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+            <div class="filh-pill-filter">
+              <button class="filh-pill-btn ${filterMode === 'uncleared' ? 'active' : ''}" data-action="prog-filter" data-mode="uncleared">🎯 仅看未三星 (${pUncleared})</button>
+              <button class="filh-pill-btn ${filterMode === 'all' ? 'active' : ''}" data-action="prog-filter" data-mode="all">全部 (${partnerStages.length})</button>
+              <button class="filh-pill-btn ${filterMode === 'cleared' ? 'active' : ''}" data-action="prog-filter" data-mode="cleared">✅ 已三星 (${pCleared})</button>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="filh-btn filh-btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-action="partner-mark-all">本角色全标三星</button>
+              <button class="filh-btn filh-btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-action="partner-clear-all">本角色清空</button>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow-y:auto;padding-right:2px;">
+            ${chaptersHtml}
+          </div>
+        </div>
+      `;
+
+      drawer.querySelector('[data-action="close"]').onclick = () => backdrop.remove();
+
+      drawer.querySelector('[data-action="prog-toggle-focus"]').onchange = (e) => {
+        state.settings.focusUncleared = !!e.target.checked;
+        syncStageProgress();
+        showToast(
+          state.settings.focusUncleared
+            ? '🎯 已开启「约会仅聚焦未三星关卡」'
+            : '已关闭未三星聚焦'
+        );
+      };
+
+      drawer.querySelector('[data-action="auto-detect-3star"]').onclick = () => {
+        if (!state.loggedIn || state.ownedIds.size === 0) {
+          showToast('⚠️ 请先登录账号并同步衣柜后再自动识别');
+          return;
+        }
+        const nextSet = new Set();
+        let reached3 = 0;
+        let under3 = 0;
+        for (const p of progressList) {
+          if (p.stars === 3) {
+            nextSet.add(p.stage.id);
+            reached3++;
+          } else {
+            under3++;
+          }
+        }
+        state.clearedIds = nextSet;
+        state.settings.focusUncleared = true;
+        filterMode = 'uncleared';
+        syncStageProgress();
+        showToast(`⚡ 自动识别完成：${reached3} 关已满 3★，还剩 ${under3} 关待三星（已自动开启聚焦模式）`);
+        renderProgressBody();
+      };
+
+      drawer.querySelector('[data-action="export-progress"]').onclick = () => triggerExportJson();
+      drawer.querySelector('[data-action="import-progress"]').onclick = () => fileInput.click();
+
+      drawer.querySelectorAll('[data-action="prog-partner"]').forEach((btn) => {
+        btn.onclick = () => {
+          activePartner = parseInt(btn.dataset.pid, 10);
+          renderProgressBody();
+        };
+      });
+
+      drawer.querySelectorAll('[data-action="prog-filter"]').forEach((btn) => {
+        btn.onclick = () => {
+          filterMode = btn.dataset.mode;
+          renderProgressBody();
+        };
+      });
+
+      drawer.querySelector('[data-action="partner-mark-all"]').onclick = () => {
+        for (const dl of partnerStages) state.clearedIds.add(dl.id);
+        syncStageProgress();
+        renderProgressBody();
+      };
+
+      drawer.querySelector('[data-action="partner-clear-all"]').onclick = () => {
+        for (const dl of partnerStages) state.clearedIds.delete(dl.id);
+        syncStageProgress();
+        renderProgressBody();
+      };
+
+      drawer.querySelectorAll('[data-action="toggle-chapter"]').forEach((btn) => {
+        btn.onclick = () => {
+          const mapid = parseInt(btn.dataset.mapid, 10);
+          const mark = btn.dataset.mark === '1';
+          for (const dl of partnerStages) {
+            if (dl.mapid === mapid) {
+              if (mark) state.clearedIds.add(dl.id);
+              else state.clearedIds.delete(dl.id);
+            }
+          }
+          syncStageProgress();
+          renderProgressBody();
+        };
+      });
+
+      drawer.querySelectorAll('[data-action="toggle-stage"]').forEach((cb) => {
+        cb.onchange = (e) => {
+          const sid = parseInt(cb.dataset.stageId, 10);
+          if (e.target.checked) state.clearedIds.add(sid);
+          else state.clearedIds.delete(sid);
+          syncStageProgress();
+          renderProgressBody();
+        };
+      });
+
+      drawer.querySelectorAll('[data-action="prog-open-stage"]').forEach((btn) => {
+        btn.onclick = () => {
+          const sid = parseInt(btn.dataset.stageId, 10);
+          openOptimalDrawer({ mode: 'dl', dlId: sid });
+        };
+      });
+    }
+
+    renderProgressBody();
+  }
+
   // ==================== Observers & Lifecycle ====================
 
   async function refreshWardrobe(notify = false) {
@@ -1320,9 +1722,15 @@
       state.error = res.error || null;
       if (state.siteData) {
         if (!state.evaluator) {
-          state.evaluator = new Optimizer.WardrobeEvaluator(state.siteData, state.ownedIds);
+          state.evaluator = new Optimizer.WardrobeEvaluator(
+            state.siteData,
+            state.ownedIds,
+            state.clearedIds,
+            state.settings.focusUncleared
+          );
         } else {
           state.evaluator.setWardrobe(state.ownedIds);
+          state.evaluator.setStageProgress(state.clearedIds, state.settings.focusUncleared);
         }
       }
       renderToolbar();

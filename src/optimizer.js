@@ -498,10 +498,35 @@
    * High-level Wardrobe Evaluator with automatic scenario caching.
    */
   class WardrobeEvaluator {
-    constructor(siteData, ownedIdsSet) {
+    constructor(siteData, ownedIdsSet, clearedStageIds = new Set(), focusUncleared = false) {
       this.siteData = siteData;
       this.scenarioCache = new Map();
+      this.clearedStageIds = new Set(clearedStageIds);
+      this.focusUncleared = !!focusUncleared;
       this.setWardrobe(ownedIdsSet);
+    }
+
+    setStageProgress(clearedStageIds, focusUncleared) {
+      this.clearedStageIds = new Set(clearedStageIds);
+      this.focusUncleared = !!focusUncleared;
+    }
+
+    /**
+     * Evaluate current wardrobe's exact 13-slot optimal score & star rating for all dating stages.
+     */
+    scanAllDatingProgress() {
+      const results = [];
+      for (const dl of this.siteData.datingLevels) {
+        const ctx = this.getContext(dl.styles, dl.labels);
+        const score = ctx.baselineScore.display;
+        let stars = 0;
+        if (dl.star3 > 0 && score >= dl.star3) stars = 3;
+        else if (dl.star2 > 0 && score >= dl.star2) stars = 2;
+        else if (dl.star1 > 0 && score >= dl.star1) stars = 1;
+        const gapTo3 = dl.star3 > 0 ? Math.max(0, dl.star3 - score) : 0;
+        results.push({ stage: dl, score, stars, gapTo3 });
+      }
+      return results;
     }
 
     setWardrobe(ownedIdsSet) {
@@ -572,15 +597,20 @@
       const ownLabelCtx = this.getContext(ownTop2Styles, ownLabels);
       const ownLabelEval = evaluateCandidateInContext(ownLabelCtx, cand);
 
-      // 4. All real Dating levels (Eric / Asher / Yan / Ethan)
-      // Pre-filter to stages where cand matches all required labels (or stage has no labels)
-      // AND shares at least one target style, OR if user has very few owned items, check all label-matching stages.
+      // 4. All real Dating levels (关存 / 顾星尘 / 言一驰 / 夏木)
+      // When focusUncleared is ON: only evaluate stages NOT marked 3★ cleared (includes both labeled & pure-style uncleared stages!).
+      // When focusUncleared is OFF: evaluate all labeled dating stages and sort uncleared stages first.
       const datingUpgrades = [];
       const datingClosest = [];
       const seenDLKeys = new Map();
 
       for (const dl of this.siteData.datingLevels) {
-        // Check if cand matches all labels of this dating level
+        const isCleared = this.clearedStageIds.has(Number(dl.id));
+        if (this.focusUncleared && isCleared) continue;
+
+        if (!this.focusUncleared && dl.labels.length === 0) continue;
+
+        // If stage requires labels, check if cand matches all required labels
         let labelOk = true;
         for (let i = 0; i < dl.labels.length; i++) {
           if (!cand.labels.includes(String(dl.labels[i]))) {
@@ -589,10 +619,6 @@
           }
         }
         if (!labelOk) continue;
-
-        // Only evaluate dating stages that actually have labels (pure-style stages are already covered by Fashion Week,
-        // unless we also include them — let's prioritize stages with labels first, and track label-stages cleanly)
-        if (dl.labels.length === 0) continue;
 
         const ctx = this.getContext(dl.styles, dl.labels);
         const key = ctx.targetStyles.join(',') + '|' + ctx.targetLabels.join(',');
@@ -603,7 +629,7 @@
         }
         const crossesStar3 =
           dl.star3 > 0 && evalRes.baselineScore < dl.star3 && evalRes.withScore >= dl.star3;
-        const record = { stage: dl, crossesStar3, ...evalRes };
+        const record = { stage: dl, isCleared, crossesStar3, ...evalRes };
         if (evalRes.delta > 0) {
           datingUpgrades.push(record);
         } else {
@@ -611,9 +637,14 @@
         }
       }
       datingUpgrades.sort(
-        (a, b) => (b.crossesStar3 ? 1 : 0) - (a.crossesStar3 ? 1 : 0) || b.delta - a.delta
+        (a, b) =>
+          (a.isCleared ? 1 : 0) - (b.isCleared ? 1 : 0) ||
+          (b.crossesStar3 ? 1 : 0) - (a.crossesStar3 ? 1 : 0) ||
+          b.delta - a.delta
       );
-      datingClosest.sort((a, b) => b.delta - a.delta);
+      datingClosest.sort(
+        (a, b) => (a.isCleared ? 1 : 0) - (b.isCleared ? 1 : 0) || b.delta - a.delta
+      );
 
       const maxFwDelta = fwUpgrades.length > 0 ? fwUpgrades[0].delta : 0;
       const maxDatingStageDelta = datingUpgrades.length > 0 ? datingUpgrades[0].delta : 0;
