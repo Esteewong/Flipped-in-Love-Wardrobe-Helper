@@ -73,6 +73,8 @@
     );
   }
 
+  const _t = (zh, en) => (FIL.I18n ? FIL.I18n.t(zh, en) : en);
+
   function parseProgressImportJson(text) {
     const parsed = JSON.parse(text);
     const ids = Array.isArray(parsed)
@@ -81,7 +83,7 @@
       ? parsed.clearedIds
       : null;
     if (!ids) {
-      throw new Error('文件格式不正确：找不到 clearedIds 列表');
+      throw new Error(_t('文件格式不正确：找不到 clearedIds 列表', 'Invalid JSON format: clearedIds list not found'));
     }
     return {
       clearedIds: new Set(ids.map(Number).filter((n) => !Number.isNaN(n))),
@@ -128,9 +130,13 @@
     });
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
-        return { loggedIn: false, ownedIds: new Set(), error: '登录已过期，请重新登录网站账号' };
+        return {
+          loggedIn: false,
+          ownedIds: new Set(),
+          error: _t('登录已过期，请重新登录网站账号', 'Session expired. Please sign in again.')
+        };
       }
-      throw new Error(`拉取衣柜失败 (HTTP ${res.status})`);
+      throw new Error(_t(`拉取衣柜失败 (HTTP ${res.status})`, `Failed to load wardrobe (HTTP ${res.status})`));
     }
     const data = await res.json();
     return {
@@ -145,14 +151,19 @@
    */
   async function mutateWardrobe(action, outfitId, settings) {
     if (settings && settings.readOnly) {
-      throw new Error('当前处于「只读安全模式」，如需修改衣柜请先关闭只读开关');
+      throw new Error(
+        _t(
+          '当前处于「只读安全模式」，如需修改衣柜请先关闭只读开关',
+          'Read-Only Mode is ON. Disable it to add/remove wardrobe items.'
+        )
+      );
     }
     const jwt = getJwt();
     if (!jwt) {
-      throw new Error('请先登录网站账号后再操作衣柜');
+      throw new Error(_t('请先登录网站账号后再操作衣柜', 'Please sign in first to update your wardrobe.'));
     }
     if (_writeInFlight) {
-      throw new Error('上一条操作正在保存中，请稍等片刻');
+      throw new Error(_t('上一条操作正在保存中，请稍等片刻', 'Previous update is still saving, please wait.'));
     }
 
     // Gentle 400ms minimum spacing between writes (matches human click speed)
@@ -175,7 +186,7 @@
       });
       _lastWriteTs = Date.now();
       if (!res.ok) {
-        throw new Error(`保存失败 (HTTP ${res.status})`);
+        throw new Error(_t(`保存失败 (HTTP ${res.status})`, `Save failed (HTTP ${res.status})`));
       }
       const data = await res.json();
       return {

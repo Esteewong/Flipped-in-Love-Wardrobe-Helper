@@ -1,5 +1,8 @@
 /**
- * FiL Wardrobe Helper - UI Overlay & Live Page Integration
+ * FiL Wardrobe Helper - UI Overlay & Live Page Integration (Bilingual CN/EN)
+ *
+ * Automatically follows the user's selected country/language flag on
+ * https://outfit.flippedinlove.app/ (localStorage.fil_language).
  *
  * Works seamlessly across:
  *  - /explore (Outfit Explorer): Batch scan page badges, Detail Modal full Fashion Week +
@@ -11,7 +14,8 @@
   'use strict';
 
   const FIL = (global.__FIL_HELPER__ = global.__FIL_HELPER__ || {});
-  const { Parser, Optimizer, Api } = FIL;
+  const { I18n, Parser, Optimizer, Api } = FIL;
+  const t = (zh, en) => I18n.t(zh, en);
 
   let state = {
     ready: false,
@@ -24,7 +28,10 @@
     evaluator: null,
     settings: Api.loadSettings(),
     lastScanSummary: '',
-    currentPath: location.pathname
+    currentPath: location.pathname,
+    currentLang: I18n.getSiteLang(),
+    rerenderOptimalDrawer: null,
+    rerenderProgressDrawer: null
   };
 
   function syncStageProgress() {
@@ -38,6 +45,27 @@
       scanExplorePage();
     }
     refreshOpenModalPanel();
+  }
+
+  function handleLanguageChanged() {
+    const nextLang = I18n.getSiteLang();
+    if (nextLang === state.currentLang) return;
+    state.currentLang = nextLang;
+    state.lastScanSummary = '';
+    renderToolbar();
+    if (document.querySelector('.filh-card-badge')) {
+      scanExplorePage();
+    }
+    refreshOpenModalPanel();
+    if (document.querySelector('.filh-cand-delta')) {
+      annotateTagExplorerCandidates(false);
+    }
+    if (typeof state.rerenderOptimalDrawer === 'function') {
+      state.rerenderOptimalDrawer();
+    }
+    if (typeof state.rerenderProgressDrawer === 'function') {
+      state.rerenderProgressDrawer();
+    }
   }
 
   function escapeHtml(str) {
@@ -66,6 +94,11 @@
     return meta ? Parser.localize(meta.name, `#${dressid}`) : `#${dressid}`;
   }
 
+  function quoteItem(dressid) {
+    const name = getItemName(dressid);
+    return I18n.isZh() ? `「${name}」` : `"${name}"`;
+  }
+
   function getStyleName(styleId) {
     const d = state.siteData && state.siteData.styles[String(styleId)];
     return d ? Parser.localize(d, String(styleId)) : String(styleId);
@@ -74,6 +107,11 @@
   function getLabelName(labelId) {
     const d = state.siteData && state.siteData.labels[String(labelId)];
     return d ? Parser.localize(d, String(labelId)) : String(labelId);
+  }
+
+  function joinLabels(labelIds) {
+    const sep = I18n.isZh() ? '、' : ', ';
+    return labelIds.map(getLabelName).join(sep);
   }
 
   function formatDatingStageName(dl) {
@@ -102,12 +140,20 @@
     const newS = getDatingStars(newScore, stage);
     if (oldS < 0) return '';
 
-    const s3Text = stage.star3 ? `，3★线 ${stage.star3.toLocaleString()}` : '';
+    const s3Str = stage.star3 ? stage.star3.toLocaleString() : '';
     if (oldS === 3) {
-      return `<div style="margin-top:3px;color:#6b7280;">⭐ 星级：${oldS}★ → ${newS}★（已满 3★${s3Text}）</div>`;
+      const s3Note = s3Str ? t(`，3★线 ${s3Str}`, `, 3★ target ${s3Str}`) : '';
+      return `<div style="margin-top:3px;color:#6b7280;">⭐ ${t('星级：', 'Stars: ')}${oldS}★ → ${newS}★${t(
+        `（已满 3★${s3Note}）`,
+        ` (Already 3★${s3Note})`
+      )}</div>`;
     }
     const color = newS > oldS ? '#15803d' : '#b45309';
-    return `<div style="margin-top:3px;color:${color};font-weight:700;">⭐ 星级：${oldS}★ → ${newS}★（未满 3★${s3Text}）</div>`;
+    const s3Note = s3Str ? t(`，3★线 ${s3Str}`, `, 3★ target ${s3Str}`) : '';
+    return `<div style="margin-top:3px;color:${color};font-weight:700;">⭐ ${t('星级：', 'Stars: ')}${oldS}★ → ${newS}★${t(
+      `（未满 3★${s3Note}）`,
+      ` (Under 3★${s3Note})`
+    )}</div>`;
   }
 
   function extractDressIdFromElement(el) {
@@ -133,37 +179,68 @@
    */
   function describeOutfitDiff(cand, baselineOutfit, withOutfit) {
     const slot = cand.type;
+    const slotName = I18n.getSlotName(slot);
     const parts = [];
 
     if (slot === 'dress') {
       if (baselineOutfit.dress) {
-        parts.push(`替换原连身装「${getItemName(baselineOutfit.dress.dressid)}」`);
+        parts.push(
+          t(
+            `替换原连身装${quoteItem(baselineOutfit.dress.dressid)}`,
+            `Replaces Dress ${quoteItem(baselineOutfit.dress.dressid)}`
+          )
+        );
       } else if (baselineOutfit.top || baselineOutfit.bottom) {
         const tbNames = [baselineOutfit.top, baselineOutfit.bottom]
           .filter(Boolean)
-          .map((x) => `「${getItemName(x.dressid)}」`)
+          .map((x) => quoteItem(x.dressid))
           .join(' + ');
-        parts.push(`由上下装 ${tbNames} 切换为本连身装`);
+        parts.push(
+          t(
+            `由上下装 ${tbNames} 切换为本连身装`,
+            `Switches from Top+Bottom (${tbNames}) to this Dress`
+          )
+        );
       } else {
-        parts.push('填补空缺的连身装槽位');
+        parts.push(t('填补空缺的连身装槽位', 'Fills empty Dress slot'));
       }
     } else if (slot === 'top' || slot === 'bottom') {
       const partnerSlot = slot === 'top' ? 'bottom' : 'top';
       const partnerName = withOutfit[partnerSlot]
-        ? `（搭配「${getItemName(withOutfit[partnerSlot].dressid)}」）`
+        ? t(
+            `（搭配${quoteItem(withOutfit[partnerSlot].dressid)}）`,
+            ` (paired with ${quoteItem(withOutfit[partnerSlot].dressid)})`
+          )
         : '';
       if (baselineOutfit.dress) {
-        parts.push(`由连身装「${getItemName(baselineOutfit.dress.dressid)}」切换为上下装${partnerName}`);
+        parts.push(
+          t(
+            `由连身装${quoteItem(baselineOutfit.dress.dressid)}切换为上下装${partnerName}`,
+            `Switches from Dress ${quoteItem(baselineOutfit.dress.dressid)} to Top+Bottom${partnerName}`
+          )
+        );
       } else if (baselineOutfit[slot]) {
-        parts.push(`替换原${Optimizer.SLOT_LABELS_CN[slot]}「${getItemName(baselineOutfit[slot].dressid)}」${partnerName}`);
+        parts.push(
+          t(
+            `替换原${slotName}${quoteItem(baselineOutfit[slot].dressid)}${partnerName}`,
+            `Replaces ${slotName} ${quoteItem(baselineOutfit[slot].dressid)}${partnerName}`
+          )
+        );
       } else {
-        parts.push(`填补空缺的${Optimizer.SLOT_LABELS_CN[slot]}槽位${partnerName}`);
+        parts.push(
+          t(`填补空缺的${slotName}槽位${partnerName}`, `Fills empty ${slotName} slot${partnerName}`)
+        );
       }
     } else {
       if (baselineOutfit[slot]) {
-        parts.push(`替换原${Optimizer.SLOT_LABELS_CN[slot]}「${getItemName(baselineOutfit[slot].dressid)}」`);
+        parts.push(
+          t(
+            `替换原${slotName}${quoteItem(baselineOutfit[slot].dressid)}`,
+            `Replaces ${slotName} ${quoteItem(baselineOutfit[slot].dressid)}`
+          )
+        );
       } else {
-        parts.push(`填补空缺的${Optimizer.SLOT_LABELS_CN[slot]}槽位`);
+        parts.push(t(`填补空缺的${slotName}槽位`, `Fills empty ${slotName} slot`));
       }
     }
 
@@ -176,10 +253,15 @@
       if (bId !== wId) shiftedOthers++;
     }
     if (shiftedOthers > 0) {
-      parts.push(`联动调整 ${shiftedOthers} 件其他部位以凑齐 Top-6 风格`);
+      parts.push(
+        t(
+          `联动调整 ${shiftedOthers} 件其他部位以凑齐 Top-6 风格`,
+          `synergy-adjusts ${shiftedOthers} other slot${shiftedOthers > 1 ? 's' : ''} for Top-6 styles`
+        )
+      );
     }
 
-    return parts.join('；');
+    return parts.join(t('；', '; '));
   }
 
   /**
@@ -235,50 +317,57 @@
     const isHome = location.pathname === '/' || location.pathname === '';
 
     let statusDot = 'warn';
-    let statusText = '正在加载数据...';
+    let statusText = t('正在加载数据...', 'Loading catalog...');
     if (state.error) {
       statusDot = 'err';
       statusText = state.error;
     } else if (state.ready) {
       if (state.loggedIn) {
         statusDot = 'ok';
-        statusText = `已同步衣柜 ${state.ownedIds.size} 件`;
+        statusText = t(
+          `已同步衣柜 ${state.ownedIds.size} 件`,
+          `Wardrobe: ${state.ownedIds.size} items`
+        );
       } else {
         statusDot = 'warn';
-        statusText = '未登录账号（请先登录）';
+        statusText = t('未登录账号（请先登录）', 'Not signed in');
       }
     }
+
+    const totalDating = state.siteData ? state.siteData.datingLevels.length : 0;
 
     toolbarEl.innerHTML = `
       <div class="filh-toolbar-header" data-action="toggle-collapse">
         <div class="filh-toolbar-title">
-          <span>✨ 怦然助手</span>
+          <span>✨ ${t('怦然助手', 'FiL Helper')}</span>
         </div>
         <span>${state.settings.collapsed ? '▲' : '▼'}</span>
       </div>
       <div class="filh-toolbar-body">
         <div class="filh-status-row">
           <span><span class="filh-status-dot ${statusDot}"></span>${escapeHtml(statusText)}</span>
-          <button class="filh-btn filh-btn-secondary" style="padding:3px 7px;font-size:11px;" data-action="refresh" title="重新从账号同步衣柜">🔄</button>
+          <button class="filh-btn filh-btn-secondary" style="padding:3px 7px;font-size:11px;" data-action="refresh" title="${escapeHtml(
+            t('重新从账号同步衣柜', 'Re-sync wardrobe from your account')
+          )}">🔄</button>
         </div>
 
         <div class="filh-btn-row">
           ${
             isExplore
-              ? `<button class="filh-btn filh-btn-primary" data-action="scan-explore" ${!state.ready ? 'disabled' : ''}>🔍 扫描本页涨分</button>`
-              : `<button class="filh-btn filh-btn-primary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ 算最优搭配</button>`
+              ? `<button class="filh-btn filh-btn-primary" data-action="scan-explore" ${!state.ready ? 'disabled' : ''}>🔍 ${t('扫描本页涨分', 'Scan Page')}</button>`
+              : `<button class="filh-btn filh-btn-primary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ ${t('算最优搭配', 'Best Outfit')}</button>`
           }
           ${
             isHome
-              ? `<button class="filh-btn filh-btn-secondary" data-action="annotate-candidates" ${!state.ready ? 'disabled' : ''}>📊 标候选差值</button>`
-              : `<button class="filh-btn filh-btn-secondary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ 查关卡最优</button>`
+              ? `<button class="filh-btn filh-btn-secondary" data-action="annotate-candidates" ${!state.ready ? 'disabled' : ''}>📊 ${t('标候选差值', 'Score Deltas')}</button>`
+              : `<button class="filh-btn filh-btn-secondary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ ${t('查关卡最优', 'Stage Best')}</button>`
           }
         </div>
 
         <button class="filh-btn filh-btn-secondary" style="width:100%;" data-action="open-progress" ${!state.ready ? 'disabled' : ''}>
-          📋 约会三星进度${
-            state.siteData && state.siteData.datingLevels.length > 0
-              ? `（已3★ ${state.clearedIds.size}/${state.siteData.datingLevels.length}）`
+          📋 ${t('约会三星进度', '3★ Stage Progress')}${
+            totalDating > 0
+              ? t(`（已3★ ${state.clearedIds.size}/${totalDating}）`, ` (${state.clearedIds.size}/${totalDating})`)
               : ''
           }
         </button>
@@ -287,24 +376,34 @@
           isExplore
             ? `
           <div class="filh-select-row">
-            <span>角标判断范围：</span>
+            <span>${t('角标判断范围：', 'Badge scope:')}</span>
             <select class="filh-select" data-action="scan-filter">
-              <option value="all" ${state.settings.scanFilter === 'all' ? 'selected' : ''}>时装周 + 约会</option>
-              <option value="fw" ${state.settings.scanFilter === 'fw' ? 'selected' : ''}>仅时装周 (纯风格)</option>
-              <option value="dating" ${state.settings.scanFilter === 'dating' ? 'selected' : ''}>仅约会 (风格+标签)</option>
+              <option value="all" ${state.settings.scanFilter === 'all' ? 'selected' : ''}>${t('时装周 + 约会', 'Fashion Show + Dating')}</option>
+              <option value="fw" ${state.settings.scanFilter === 'fw' ? 'selected' : ''}>${t('仅时装周 (纯风格)', 'Fashion Show only')}</option>
+              <option value="dating" ${state.settings.scanFilter === 'dating' ? 'selected' : ''}>${t('仅约会 (风格+标签)', 'Dating only')}</option>
             </select>
           </div>
         `
             : ''
         }
 
-        <label class="filh-toggle-row" title="开启后，图鉴扫页与详情弹窗的约会判断只聚焦你尚未 3★ 通关的关卡">
-          <span>🎯 约会仅聚焦未三星关卡</span>
+        <label class="filh-toggle-row" title="${escapeHtml(
+          t(
+            '开启后，图鉴扫页与详情弹窗的约会判断只聚焦你尚未 3★ 通关的关卡',
+            'When enabled, dating checks only focus on stages not yet cleared with 3★'
+          )
+        )}">
+          <span>🎯 ${t('约会仅聚焦未三星关卡', 'Focus uncleared 3★ stages')}</span>
           <input type="checkbox" data-action="toggle-focus-uncleared" ${state.settings.focusUncleared ? 'checked' : ''} />
         </label>
 
-        <label class="filh-toggle-row" title="开启后绝不向网站发送任何新增/删除衣柜请求，100%纯本地只读算分">
-          <span>🔒 只读安全模式（禁止改衣柜）</span>
+        <label class="filh-toggle-row" title="${escapeHtml(
+          t(
+            '开启后绝不向网站发送任何新增/删除衣柜请求，100%纯本地只读算分',
+            'Disables all Add/Remove wardrobe requests (100% local read-only)'
+          )
+        )}">
+          <span>🔒 ${t('只读安全模式（禁止改衣柜）', 'Read-only safe mode')}</span>
           <input type="checkbox" data-action="toggle-readonly" ${state.settings.readOnly ? 'checked' : ''} />
         </label>
 
@@ -314,8 +413,10 @@
             : ''
         }
 
-        <a class="filh-support-link" href="https://buymeacoffee.com/console.log.itsestee" target="_blank" rel="noopener noreferrer" title="觉得好用可以请作者喝杯咖啡，感谢支持！">
-          ☕ 觉得好用？请作者喝杯咖啡
+        <a class="filh-support-link" href="https://buymeacoffee.com/console.log.itsestee" target="_blank" rel="noopener noreferrer" title="${escapeHtml(
+          t('觉得好用可以请作者喝杯咖啡，感谢支持！', 'Enjoying this helper? Buy me a coffee!')
+        )}">
+          ☕ ${t('觉得好用？请作者喝杯咖啡', 'Enjoying this? Buy me a coffee')}
         </a>
       </div>
     `;
@@ -361,8 +462,8 @@
         syncStageProgress();
         showToast(
           state.settings.focusUncleared
-            ? '🎯 已开启「约会仅聚焦未三星关卡」'
-            : '已切换为显示全部带标签约会关卡'
+            ? t('🎯 已开启「约会仅聚焦未三星关卡」', '🎯 Now focusing only on uncleared 3★ stages')
+            : t('已切换为显示全部带标签约会关卡', 'Showing all labeled dating stages')
         );
       };
     }
@@ -385,10 +486,9 @@
         Api.saveSettings(state.settings);
         showToast(
           state.settings.readOnly
-            ? '🔒 已开启只读安全模式（不会发送任何修改衣柜请求）'
-            : '✅ 已开启快捷入库按钮（仅手动点击触发）'
+            ? t('🔒 已开启只读安全模式（不会发送任何修改衣柜请求）', '🔒 Read-only mode ON (no wardrobe writes)')
+            : t('✅ 已开启快捷入库按钮（仅手动点击触发）', '✅ Quick Add/Remove wardrobe buttons enabled')
         );
-        // Refresh card quick buttons & modal if open
         if (document.querySelector('.filh-card-badge')) {
           scanExplorePage();
         }
@@ -403,7 +503,7 @@
     if (!state.ready || !state.evaluator) return;
     const cards = document.querySelectorAll('.selected-outfit .outfit-item');
     if (cards.length === 0) {
-      showToast('当前页面没有检测到服饰卡片，请切换到图鉴分类页');
+      showToast(t('当前页面没有检测到服饰卡片，请切换到图鉴分类页', 'No outfit cards found on this page.'));
       return;
     }
 
@@ -419,17 +519,17 @@
       const dressid = extractDressIdFromElement(card);
       if (!dressid) return;
 
-      // Clear old helper elements on this card
       card.querySelectorAll('.filh-card-badge, .filh-card-quickbtn').forEach((el) => el.remove());
 
       const owned = state.ownedIds.has(dressid);
 
-      // Quick Add/Remove button (Mode B, hidden when readOnly or logged out)
       if (!state.settings.readOnly && state.loggedIn) {
         const qbtn = document.createElement('button');
         qbtn.className = `filh-card-quickbtn ${owned ? 'owned' : 'add'}`;
         qbtn.textContent = owned ? '✓' : '+';
-        qbtn.title = owned ? '已在衣柜（点击移出）' : '一键加入我的衣柜';
+        qbtn.title = owned
+          ? t('已在衣柜（点击移出）', 'In wardrobe (click to remove)')
+          : t('一键加入我的衣柜', 'Add to My Wardrobe');
         qbtn.onclick = async (e) => {
           e.stopPropagation();
           e.preventDefault();
@@ -463,29 +563,35 @@
       if (showFw && showDating) {
         worthCount++;
         badge.classList.add('both');
-        badge.textContent = '双涨';
-        badge.title = `时装周 +${realFw} / 约会关卡 +${realDating}`;
+        badge.textContent = t('双涨', 'Both+');
+        badge.title = t(
+          `时装周 +${realFw} / 约会关卡 +${realDating}`,
+          `Fashion Show +${realFw} / Dating +${realDating}`
+        );
       } else if (showFw) {
         worthCount++;
         badge.classList.add('fw');
-        badge.textContent = '时装周';
-        badge.title = `时装周最高 +${realFw}`;
+        badge.textContent = t('时装周', 'FW+');
+        badge.title = t(`时装周最高 +${realFw}`, `Fashion Show max +${realFw}`);
       } else if (showDating) {
         worthCount++;
         badge.classList.add('dating');
-        badge.textContent = '约会';
-        badge.title = `约会关卡最高 +${realDating}`;
+        badge.textContent = t('约会', 'Date+');
+        badge.title = t(`约会关卡最高 +${realDating}`, `Dating stage max +${realDating}`);
       } else if (showSelfBonus) {
         bonusCount++;
         badge.classList.add('bonus');
-        badge.textContent = '加分';
+        badge.textContent = t('加分', 'Tag+');
         const tipParts = [];
-        if (selfPure > 0) tipParts.push(`自身纯风格 +${selfPure}`);
-        if (selfLabel > 0) tipParts.push(`自身风格+标签 +${selfLabel}`);
-        badge.title = `现有主题/关卡无涨分，但${tipParts.join('、')}`;
+        if (selfPure > 0) tipParts.push(t(`自身纯风格 +${selfPure}`, `Own styles +${selfPure}`));
+        if (selfLabel > 0) tipParts.push(t(`自身风格+标签 +${selfLabel}`, `Own styles+labels +${selfLabel}`));
+        badge.title = t(
+          `现有主题/关卡无涨分，但${tipParts.join('、')}`,
+          `No stage upgrade, but ${tipParts.join(', ')}`
+        );
       } else {
         badge.classList.add('skip');
-        badge.textContent = '已有平替';
+        badge.textContent = t('已有平替', 'Skip');
       }
 
       card.appendChild(badge);
@@ -493,7 +599,10 @@
 
     const elapsed = Math.round(performance.now() - t0);
     const skipCount = totalUnowned - worthCount - bonusCount;
-    state.lastScanSummary = `已扫描 ${totalUnowned} 件未拥有（${elapsed}ms）：实战涨分 ${worthCount} 件（时装周 ${fwWorthCount} / 约会 ${datingWorthCount}），仅自身加分 ${bonusCount} 件，已有平替 ${skipCount} 件`;
+    state.lastScanSummary = t(
+      `已扫描 ${totalUnowned} 件未拥有（${elapsed}ms）：实战涨分 ${worthCount} 件（时装周 ${fwWorthCount} / 约会 ${datingWorthCount}），仅自身加分 ${bonusCount} 件，已有平替 ${skipCount} 件`,
+      `Scanned ${totalUnowned} unowned (${elapsed}ms): ${worthCount} stage upgrades (FW ${fwWorthCount} / Date ${datingWorthCount}), ${bonusCount} Tag+, ${skipCount} Skip`
+    );
     renderToolbar();
   }
 
@@ -527,19 +636,17 @@
       datingClosest,
       maxFwDelta,
       maxDatingStageDelta,
-      maxDatingDelta,
-      isWorthBuying
+      maxDatingDelta
     } = evalData;
 
     const top2Text = ownTop2Styles.map(getStyleName).join(' + ');
-    const labelsText = ownLabels.length > 0 ? ownLabels.map(getLabelName).join('、') : '无标签';
+    const labelsText = ownLabels.length > 0 ? joinLabels(ownLabels) : t('无标签', 'No Label');
 
     const hasRealUpgrade = fwUpgrades.length > 0 || datingUpgrades.length > 0;
     const hasOnlySelfBonus =
       !hasRealUpgrade &&
       (ownPureEval.delta > 0 || (ownLabels.length > 0 && ownLabelEval.delta > 0));
 
-    // Verdict banner
     let verdictClass = owned
       ? 'owned'
       : hasRealUpgrade
@@ -549,66 +656,90 @@
       : 'skip';
     let verdictTitle = '';
     if (owned) {
-      verdictTitle = '✅ 你已拥有这件服饰（以下为当前配装强度参考）';
+      verdictTitle = t(
+        '✅ 你已拥有这件服饰（以下为当前配装强度参考）',
+        '✅ You already own this item (reference comparison below)'
+      );
     } else if (!state.loggedIn) {
-      verdictTitle = '⚠️ 尚未登录账号：请先登录网站账号以对比你自己的衣柜';
+      verdictTitle = t(
+        '⚠️ 尚未登录账号：请先登录网站账号以对比你自己的衣柜',
+        '⚠️ Not signed in: sign in to compare against your own wardrobe'
+      );
     } else if (hasRealUpgrade) {
-      verdictTitle = '🟢 建议入手！装进整套 13 部位后可打破你当前衣柜最高分';
+      verdictTitle = t(
+        '🟢 建议入手！装进整套 13 部位后可打破你当前衣柜最高分',
+        '🟢 Worth buying! Upgrades your 13-slot global max outfit score'
+      );
     } else if (hasOnlySelfBonus) {
-      verdictTitle = '🟠 仅自身主风格(+标签)加分：现有时装周主题与约会关卡均无涨分，可按需备选';
+      verdictTitle = t(
+        '🟠 仅自身主风格(+标签)加分：现有时装周主题与约会关卡均无涨分，可按需备选',
+        '🟠 Own-tag bonus only: no current Fashion Show or Dating stage upgrades'
+      );
     } else {
-      verdictTitle = '⚪ 可以省钱：全部 64 个时装周主题、约会关卡及自身主风格+标签均无提升';
+      verdictTitle = t(
+        '⚪ 可以省钱：全部 64 个时装周主题、约会关卡及自身主风格+标签均无提升',
+        '⚪ Safe to skip: no upgrade across all Fashion Shows, Dating stages, or own tags'
+      );
     }
 
     const fwChip =
       fwUpgrades.length > 0
-        ? `<span class="filh-chip green">🏆 时装周：${fwUpgrades.length} 主题涨分 (最高 +${maxFwDelta})</span>`
+        ? `<span class="filh-chip green">🏆 ${t(
+            `时装周：${fwUpgrades.length} 主题涨分 (最高 +${maxFwDelta})`,
+            `Fashion Show: ${fwUpgrades.length} themes (max +${maxFwDelta})`
+          )}</span>`
         : ownPureEval.delta > 0
-        ? `<span class="filh-chip amber">✨ 自身纯风格：+${ownPureEval.delta}</span>`
-        : `<span class="filh-chip gray">🏆 时装周：无提升</span>`;
+        ? `<span class="filh-chip amber">✨ ${t(`自身纯风格：+${ownPureEval.delta}`, `Own Styles: +${ownPureEval.delta}`)}</span>`
+        : `<span class="filh-chip gray">🏆 ${t('时装周：无提升', 'Fashion Show: No upgrade')}</span>`;
 
     const datingChip =
       datingUpgrades.length > 0
-        ? `<span class="filh-chip pink">💕 约会关卡：${datingUpgrades.length} 关涨分 (最高 +${maxDatingStageDelta})</span>`
+        ? `<span class="filh-chip pink">💕 ${t(
+            `约会关卡：${datingUpgrades.length} 关涨分 (最高 +${maxDatingStageDelta})`,
+            `Dating: ${datingUpgrades.length} stages (max +${maxDatingStageDelta})`
+          )}</span>`
         : ownLabels.length > 0 && ownLabelEval.delta > 0
-        ? `<span class="filh-chip amber">✨ 自身风格+标签：+${ownLabelEval.delta}</span>`
-        : `<span class="filh-chip gray">💕 约会/标签：无提升</span>`;
+        ? `<span class="filh-chip amber">✨ ${t(`自身风格+标签：+${ownLabelEval.delta}`, `Own Styles+Labels: +${ownLabelEval.delta}`)}</span>`
+        : `<span class="filh-chip gray">💕 ${t('约会/标签：无提升', 'Dating: No upgrade')}</span>`;
 
-    // Default active tab: if FW upgrades exist -> 'fw', else if Dating upgrades exist -> 'dating', else 'fw'
     const defaultTab = fwUpgrades.length > 0 || maxDatingDelta === 0 ? 'fw' : 'dating';
 
-    // Build Body Compare HTML helper (Dress vs Top+Bottom)
     function renderBodyCompareHtml(bc, titleLabel) {
       if (!bc) return '';
+      const noneTxt = t('无', 'None');
       const pairNames =
         bc.ownedPairItems.length > 0
-          ? bc.ownedPairItems.map((x) => `「${escapeHtml(getItemName(x.dressid))}」`).join(' + ')
-          : '无';
+          ? bc.ownedPairItems.map((x) => escapeHtml(quoteItem(x.dressid))).join(' + ')
+          : noneTxt;
       const dressName = bc.ownedDressItem
-        ? `「${escapeHtml(getItemName(bc.ownedDressItem.dressid))}」`
-        : '无';
-      const candNames = bc.candBodyItems
-        .map((x) => `「${escapeHtml(getItemName(x.dressid))}」`)
-        .join(' + ');
+        ? escapeHtml(quoteItem(bc.ownedDressItem.dressid))
+        : noneTxt;
+      const candNames = bc.candBodyItems.map((x) => escapeHtml(quoteItem(x.dressid))).join(' + ');
+      const deltaStr = bc.bodyDelta > 0 ? '+' + bc.bodyDelta : bc.bodyDelta;
       return `
         <div class="filh-body-box">
-          <strong>👗 连身装 vs 上下装专项对比（${escapeHtml(titleLabel)}）：</strong><br/>
-          • 你现有最强连身装：${dressName} = <b>${bc.ownedDressScore}</b> 分<br/>
-          • 你现有最强上下装：${pairNames} = <b>${bc.ownedPairScore}</b> 分<br/>
-          • 买入此件最优穿法：${candNames} = <b>${bc.candBodyScore}</b> 分
-          （净差 <span class="${bc.bodyDelta > 0 ? 'filh-delta-pos' : 'filh-delta-neg'}">${
-            bc.bodyDelta > 0 ? '+' + bc.bodyDelta : bc.bodyDelta
-          }</span>）
+          <strong>👗 ${t(
+            `连身装 vs 上下装专项对比（${escapeHtml(titleLabel)}）：`,
+            `Dress vs Top+Bottom (${escapeHtml(titleLabel)}):`
+          )}</strong><br/>
+          • ${t('你现有最强连身装：', 'Your best Dress: ')}${dressName} = <b>${bc.ownedDressScore}</b>${t(' 分', '')}<br/>
+          • ${t('你现有最强上下装：', 'Your best Top+Bottom: ')}${pairNames} = <b>${bc.ownedPairScore}</b>${t(' 分', '')}<br/>
+          • ${t('买入此件最优穿法：', 'Best with this item: ')}${candNames} = <b>${bc.candBodyScore}</b>${t(' 分', '')}
+          ${t('（净差 ', ' (diff ')}<span class="${bc.bodyDelta > 0 ? 'filh-delta-pos' : 'filh-delta-neg'}">${deltaStr}</span>${t('）', ')')}
         </div>
       `;
     }
 
-    // Tab 1: Fashion Week (64 themes + own Top-2 pure styles)
+    const clickHint = t('👆 点击查看最高分全部 13 部位搭配 ▸', '👆 Click to view full 13-slot optimal outfit ▸');
+
+    // Tab 1: Fashion Week
     let fwTabHtml = '';
     fwTabHtml += `
-      <div class="filh-row-card filh-clickable" data-open-kind="custom" data-styles="${ownTop2Styles.join(',')}" data-labels="" data-title="${escapeHtml(`纯主风格：${top2Text}`)}" style="background:#f8f5ff;border-color:#ddd0f7;margin-bottom:7px;">
+      <div class="filh-row-card filh-clickable" data-open-kind="custom" data-styles="${ownTop2Styles.join(',')}" data-labels="" data-title="${escapeHtml(
+        t(`纯主风格：${top2Text}`, `Own Top-2 Styles: ${top2Text}`)
+      )}" style="background:#f8f5ff;border-color:#ddd0f7;margin-bottom:7px;">
         <div class="filh-row-top">
-          <span>📌 自身前 2 主风格纯风格测试（${escapeHtml(top2Text)}）</span>
+          <span>📌 ${t(`自身前 2 主风格纯风格测试（${escapeHtml(top2Text)}）`, `Own Top-2 Styles Only (${escapeHtml(top2Text)})`)}</span>
           <span class="${ownPureEval.delta > 0 ? 'filh-delta-pos' : 'filh-delta-neg'}">
             ${ownPureEval.baselineScore} → ${ownPureEval.withScore} (${
               ownPureEval.delta > 0 ? '+' + ownPureEval.delta : ownPureEval.delta
@@ -618,11 +749,11 @@
         <div class="filh-row-sub">${escapeHtml(
           describeOutfitDiff(cand, ownPureEval.baselineOutfit, ownPureEval.withOutfit)
         )}</div>
-        <div class="filh-row-hint">👆 点击查看当前最高分全部 13 部位搭配 ▸</div>
+        <div class="filh-row-hint">${clickHint}</div>
       </div>
     `;
     if (ownPureEval.bodyCompare) {
-      fwTabHtml += renderBodyCompareHtml(ownPureEval.bodyCompare, `纯风格 ${top2Text}`);
+      fwTabHtml += renderBodyCompareHtml(ownPureEval.bodyCompare, t(`纯风格 ${top2Text}`, `Styles ${top2Text}`));
     }
 
     if (fwUpgrades.length > 0) {
@@ -638,25 +769,28 @@
             <div class="filh-row-sub">${escapeHtml(
               describeOutfitDiff(cand, rec.baselineOutfit, rec.withOutfit)
             )}</div>
-            <div class="filh-row-hint">👆 点击查看最高分全部 13 部位搭配 ▸</div>
+            <div class="filh-row-hint">${clickHint}</div>
           </div>
         `;
       }
       fwTabHtml += `</div>`;
     } else {
-      fwTabHtml += `<div style="color:#6b7280;margin:4px 0 6px;">在全部 ${state.siteData.fashionShows.length} 个时装周主题中均无法超过你现有衣柜最高分。最接近的 3 个主题（点击可看当前最高分全套搭配）：</div><div class="filh-list">`;
+      fwTabHtml += `<div style="color:#6b7280;margin:4px 0 6px;">${t(
+        `在全部 ${state.siteData.fashionShows.length} 个时装周主题中均无法超过你现有衣柜最高分。最接近的 3 个主题（点击可看当前最高分全套搭配）：`,
+        `No upgrade across all ${state.siteData.fashionShows.length} Fashion Show themes. Closest 3 themes (click to inspect):`
+      )}</div><div class="filh-list">`;
       for (const rec of fwClosest) {
         const stText = rec.stage.styles.map(getStyleName).join(' + ');
         fwTabHtml += `
           <div class="filh-row-card filh-clickable" data-open-kind="fs" data-stage-id="${rec.stage.id}">
             <div class="filh-row-top">
               <span>${escapeHtml(Parser.localize(rec.stage.name))} <small style="color:#7c6d96">[${escapeHtml(stText)}]</small></span>
-              <span class="filh-delta-neg">${rec.delta === 0 ? '持平 (0)' : rec.delta} <small>(${rec.baselineScore} vs ${rec.withScore})</small></span>
+              <span class="filh-delta-neg">${rec.delta === 0 ? t('持平 (0)', 'Tie (0)') : rec.delta} <small>(${rec.baselineScore} vs ${rec.withScore})</small></span>
             </div>
             <div class="filh-row-sub">${escapeHtml(
               describeOutfitDiff(cand, rec.baselineOutfit, rec.withOutfit)
             )}</div>
-            <div class="filh-row-hint">👆 点击查看最高分全部 13 部位搭配 ▸</div>
+            <div class="filh-row-hint">${clickHint}</div>
           </div>
         `;
       }
@@ -669,16 +803,27 @@
       <div class="filh-focus-banner ${state.settings.focusUncleared ? 'active' : ''}">
         <span>${
           state.settings.focusUncleared
-            ? `🎯 已开启「仅看未三星约会关卡」（已过滤 ${state.clearedIds.size} 个已3★关）`
-            : `📋 当前显示全部带标签约会关卡（未三星优先置顶）`
+            ? t(
+                `🎯 已开启「仅看未三星约会关卡」（已过滤 ${state.clearedIds.size} 个已3★关）`,
+                `🎯 Focusing on uncleared 3★ stages (${state.clearedIds.size} cleared hidden)`
+              )
+            : t(
+                '📋 当前显示全部带标签约会关卡（未三星优先置顶）',
+                '📋 Showing all labeled dating stages (uncleared first)'
+              )
         }</span>
-        <button class="filh-btn filh-btn-secondary" style="padding:3px 8px;font-size:11px;flex-shrink:0;" data-action="modal-open-progress">管理三星进度</button>
+        <button class="filh-btn filh-btn-secondary" style="padding:3px 8px;font-size:11px;flex-shrink:0;" data-action="modal-open-progress">${t('管理三星进度', '3★ Progress')}</button>
       </div>
     `;
     datingTabHtml += `
-      <div class="filh-row-card filh-clickable" data-open-kind="custom" data-styles="${ownTop2Styles.join(',')}" data-labels="${ownLabels.join(',')}" data-title="${escapeHtml(`主风格+标签：${top2Text} · ${labelsText}`)}" style="background:#fdf2f8;border-color:#fbcfe8;margin-bottom:7px;">
+      <div class="filh-row-card filh-clickable" data-open-kind="custom" data-styles="${ownTop2Styles.join(',')}" data-labels="${ownLabels.join(',')}" data-title="${escapeHtml(
+        t(`主风格+标签：${top2Text} · ${labelsText}`, `Own Styles + Labels: ${top2Text} · ${labelsText}`)
+      )}" style="background:#fdf2f8;border-color:#fbcfe8;margin-bottom:7px;">
         <div class="filh-row-top">
-          <span>🏷️ 自身主风格 + 标签测试（${escapeHtml(top2Text)} · ${escapeHtml(labelsText)}）</span>
+          <span>🏷️ ${t(
+            `自身主风格 + 标签测试（${escapeHtml(top2Text)} · ${escapeHtml(labelsText)}）`,
+            `Own Top-2 Styles + Labels (${escapeHtml(top2Text)} · ${escapeHtml(labelsText)})`
+          )}</span>
           <span class="${ownLabelEval.delta > 0 ? 'filh-delta-pos' : 'filh-delta-neg'}">
             ${ownLabelEval.baselineScore} → ${ownLabelEval.withScore} (${
               ownLabelEval.delta > 0 ? '+' + ownLabelEval.delta : ownLabelEval.delta
@@ -688,7 +833,7 @@
         <div class="filh-row-sub">${escapeHtml(
           describeOutfitDiff(cand, ownLabelEval.baselineOutfit, ownLabelEval.withOutfit)
         )}</div>
-        <div class="filh-row-hint">👆 点击查看当前最高分全部 13 部位搭配 ▸</div>
+        <div class="filh-row-hint">${clickHint}</div>
       </div>
     `;
     if (ownLabelEval.bodyCompare) {
@@ -698,25 +843,30 @@
     if (datingUpgrades.length > 0) {
       const showLimit = 25;
       const limitHint =
-        datingUpgrades.length > showLimit ? `，当前显示前 ${showLimit} 关` : '';
+        datingUpgrades.length > showLimit
+          ? t(`，当前显示前 ${showLimit} 关`, `, showing top ${showLimit}`)
+          : '';
       const listScopeText = state.settings.focusUncleared
-        ? '实测可涨分的未三星约会关卡'
-        : '实测可涨分的带标签约会关卡';
-      datingTabHtml += `<div style="font-weight:600;margin:6px 0 4px;">${listScopeText}（共 ${datingUpgrades.length} 关${limitHint}，点击可看全套搭配）：</div><div class="filh-list">`;
+        ? t('实测可涨分的未三星约会关卡', 'Uncleared Dating stages upgraded')
+        : t('实测可涨分的带标签约会关卡', 'Labeled Dating stages upgraded');
+      datingTabHtml += `<div style="font-weight:600;margin:6px 0 4px;">${t(
+        `${listScopeText}（共 ${datingUpgrades.length} 关${limitHint}，点击可看全套搭配）：`,
+        `${listScopeText} (${datingUpgrades.length} total${limitHint}, click to inspect):`
+      )}</div><div class="filh-list">`;
       for (const rec of datingUpgrades.slice(0, showLimit)) {
-        const partner = Parser.localize(rec.stage.partner);
+        const partner = I18n.getPartnerName(rec.stage.prinid);
         const stageName = formatDatingStageName(rec.stage);
         const stText = rec.stage.styles.map(getStyleName).join('+');
-        const lbText = rec.stage.labels.map(getLabelName).join('、');
+        const lbText = joinLabels(rec.stage.labels);
         const lbHtml =
           rec.stage.labels.length > 0
-            ? `<span class="filh-hl">标签：${escapeHtml(lbText)}</span>`
+            ? `<span class="filh-hl">${t('标签：', 'Label: ')}${escapeHtml(lbText)}</span>`
             : '';
         const star3Tag = rec.crossesStar3
-          ? `<span class="filh-chip green" style="margin-left:4px;">⭐ 可冲 3★!</span>`
+          ? `<span class="filh-chip green" style="margin-left:4px;">⭐ ${t('可冲 3★!', 'Reaches 3★!')}</span>`
           : '';
         const clearedTag = rec.isCleared
-          ? `<span class="filh-chip gray" style="margin-left:4px;">✅ 已三星</span>`
+          ? `<span class="filh-chip gray" style="margin-left:4px;">✅ ${t('已三星', '3★ Done')}</span>`
           : '';
         const starLineHtml = renderDatingStarLine(rec.baselineScore, rec.withScore, rec.stage);
         datingTabHtml += `
@@ -726,37 +876,46 @@
               <span class="filh-delta-pos">+${rec.delta} <small style="color:#625678;font-weight:500">(${rec.baselineScore}→${rec.withScore})</small></span>
             </div>
             <div class="filh-row-sub">
-              要求：${escapeHtml(stText)}${lbHtml}
+              ${t('要求：', 'Req: ')}${escapeHtml(stText)}${lbHtml}
               ${starLineHtml}
               <div style="margin-top:2px;">${escapeHtml(describeOutfitDiff(cand, rec.baselineOutfit, rec.withOutfit))}</div>
             </div>
-            <div class="filh-row-hint">👆 点击查看最高分全部 13 部位搭配 ▸</div>
+            <div class="filh-row-hint">${clickHint}</div>
           </div>
         `;
       }
       datingTabHtml += `</div>`;
     } else if (!state.settings.focusUncleared && ownLabels.length === 0) {
-      datingTabHtml += `<div style="color:#6b7280;margin-top:6px;">这件服饰没有特殊标签，主要看「时装周（纯风格）」表现即可。</div>`;
+      datingTabHtml += `<div style="color:#6b7280;margin-top:6px;">${t(
+        '这件服饰没有特殊标签，主要看「时装周（纯风格）」表现即可。',
+        'This item has no special label—check the Fashion Show (styles-only) tab.'
+      )}</div>`;
     } else {
       const emptyMsg = state.settings.focusUncleared
-        ? '在你尚未 3★ 通关的约会关卡中，该服饰均无额外涨分。最接近的未三星关卡（点击可看全套搭配）：'
-        : '在现有已收录的带标签约会关卡中，该服饰均无额外涨分。最接近的关卡（点击可看全套搭配）：';
+        ? t(
+            '在你尚未 3★ 通关的约会关卡中，该服饰均无额外涨分。最接近的未三星关卡（点击可看全套搭配）：',
+            'No upgrades among your uncleared 3★ dating stages. Closest uncleared stages:'
+          )
+        : t(
+            '在现有已收录的带标签约会关卡中，该服饰均无额外涨分。最接近的关卡（点击可看全套搭配）：',
+            'No upgrades among labeled dating stages. Closest stages:'
+          );
       datingTabHtml += `<div style="color:#6b7280;margin:4px 0 6px;">${emptyMsg}</div><div class="filh-list">`;
       for (const rec of datingClosest) {
-        const partner = Parser.localize(rec.stage.partner);
+        const partner = I18n.getPartnerName(rec.stage.prinid);
         const stageName = formatDatingStageName(rec.stage);
         const clearedTag = rec.isCleared
-          ? `<span class="filh-chip gray" style="margin-left:4px;">✅ 已三星</span>`
+          ? `<span class="filh-chip gray" style="margin-left:4px;">✅ ${t('已三星', '3★ Done')}</span>`
           : '';
         const starLineHtml = renderDatingStarLine(rec.baselineScore, rec.withScore, rec.stage);
         datingTabHtml += `
           <div class="filh-row-card filh-clickable" data-open-kind="dl" data-stage-id="${rec.stage.id}">
             <div class="filh-row-top">
               <span>${escapeHtml(partner)} ${escapeHtml(stageName)} ${clearedTag}</span>
-              <span class="filh-delta-neg">${rec.delta === 0 ? '持平 (0)' : rec.delta} <small>(${rec.baselineScore} vs ${rec.withScore})</small></span>
+              <span class="filh-delta-neg">${rec.delta === 0 ? t('持平 (0)', 'Tie (0)') : rec.delta} <small>(${rec.baselineScore} vs ${rec.withScore})</small></span>
             </div>
             <div class="filh-row-sub">${starLineHtml}</div>
-            <div class="filh-row-hint">👆 点击查看最高分全部 13 部位搭配 ▸</div>
+            <div class="filh-row-hint">${clickHint}</div>
           </div>
         `;
       }
@@ -766,18 +925,24 @@
     // Wardrobe Action button (Mode B)
     let actionHtml = '';
     if (!state.loggedIn) {
-      actionHtml = `<span style="font-size:11.5px;color:#7c6d96;">登录后可使用一键加入衣柜与个人对比</span>`;
+      actionHtml = `<span style="font-size:11.5px;color:#7c6d96;">${t(
+        '登录后可使用一键加入衣柜与个人对比',
+        'Sign in to compare with your wardrobe & quick-add items'
+      )}</span>`;
     } else if (state.settings.readOnly) {
-      actionHtml = `<span style="font-size:11.5px;color:#6b7280;">🔒 只读安全模式已开启（不发送任何修改请求）</span>`;
+      actionHtml = `<span style="font-size:11.5px;color:#6b7280;">🔒 ${t(
+        '只读安全模式已开启（不发送任何修改请求）',
+        'Read-only mode is ON (no wardrobe writes)'
+      )}</span>`;
     } else if (owned) {
       actionHtml = `
-        <span style="font-size:12px;color:#15803d;font-weight:600;">✓ 已在你的衣柜中</span>
-        <button class="filh-btn filh-btn-danger-outline" data-action="modal-wardrobe-toggle">移出衣柜</button>
+        <span style="font-size:12px;color:#15803d;font-weight:600;">✓ ${t('已在你的衣柜中', 'In My Wardrobe')}</span>
+        <button class="filh-btn filh-btn-danger-outline" data-action="modal-wardrobe-toggle">${t('移出衣柜', 'Remove')}</button>
       `;
     } else {
       actionHtml = `
-        <span style="font-size:12px;color:#5b4c73;">买完顺手点一下直接入库：</span>
-        <button class="filh-btn filh-btn-success" data-action="modal-wardrobe-toggle">➕ 加入我的衣柜</button>
+        <span style="font-size:12px;color:#5b4c73;">${t('买完顺手点一下直接入库：', 'Bought it? Quick-save to wardrobe:')}</span>
+        <button class="filh-btn filh-btn-success" data-action="modal-wardrobe-toggle">➕ ${t('加入我的衣柜', 'Add to Wardrobe')}</button>
       `;
     }
 
@@ -789,10 +954,10 @@
 
       <div class="filh-tabs">
         <button class="filh-tab ${defaultTab === 'fw' ? 'active' : ''}" data-tab="fw">
-          🏆 时装周 (${fwUpgrades.length} 主题涨分)
+          🏆 ${t(`时装周 (${fwUpgrades.length} 主题涨分)`, `Fashion Show (${fwUpgrades.length})`)}
         </button>
         <button class="filh-tab ${defaultTab === 'dating' ? 'active' : ''}" data-tab="dating">
-          💕 约会 / 标签 (${datingUpgrades.length} 关涨分)
+          💕 ${t(`约会 / 标签 (${datingUpgrades.length} 关涨分)`, `Dating / Labels (${datingUpgrades.length})`)}
         </button>
       </div>
 
@@ -806,7 +971,6 @@
       <div class="filh-modal-actions">${actionHtml}</div>
     `;
 
-    // Wire tab switching
     panel.querySelectorAll('.filh-tab').forEach((btn) => {
       btn.onclick = () => {
         const target = btn.dataset.tab;
@@ -817,7 +981,6 @@
       };
     });
 
-    // Wire clickable stage cards -> open 13-slot Global Optimal Outfit Drawer
     panel.querySelectorAll('.filh-row-card.filh-clickable').forEach((card) => {
       card.onclick = () => {
         const kind = card.dataset.openKind;
@@ -840,20 +1003,18 @@
             mode: 'custom',
             styles,
             labels,
-            title: card.dataset.title || '自定义条件',
+            title: card.dataset.title || t('自定义条件', 'Custom Tags'),
             compareCandidate: cand
           });
         }
       };
     });
 
-    // Wire progress manager button inside modal
     const modalProgBtn = panel.querySelector('[data-action="modal-open-progress"]');
     if (modalProgBtn) {
       modalProgBtn.onclick = () => openProgressDrawer();
     }
 
-    // Wire wardrobe toggle
     const toggleBtn = panel.querySelector('[data-action="modal-wardrobe-toggle"]');
     if (toggleBtn) {
       toggleBtn.onclick = async () => {
@@ -889,7 +1050,8 @@
     if (btnEl.classList.contains('filh-card-quickbtn')) {
       btnEl.textContent = '…';
     } else {
-      btnEl.textContent = action === 'add' ? '正在加入...' : '正在移出...';
+      btnEl.textContent =
+        action === 'add' ? t('正在加入...', 'Adding...') : t('正在移出...', 'Removing...');
     }
 
     try {
@@ -898,25 +1060,29 @@
       state.evaluator.setWardrobe(state.ownedIds);
       showToast(
         action === 'add'
-          ? `✅ 已将「${getItemName(dressid)}」加入衣柜（共 ${state.ownedIds.size} 件）`
-          : `已将「${getItemName(dressid)}」移出衣柜（共 ${state.ownedIds.size} 件）`
+          ? t(
+              `✅ 已将${quoteItem(dressid)}加入衣柜（共 ${state.ownedIds.size} 件）`,
+              `✅ Added ${quoteItem(dressid)} (${state.ownedIds.size} items)`
+            )
+          : t(
+              `已将${quoteItem(dressid)}移出衣柜（共 ${state.ownedIds.size} 件）`,
+              `Removed ${quoteItem(dressid)} (${state.ownedIds.size} items)`
+            )
       );
       renderToolbar();
 
-      // Sync visual .owned class on /explore cards immediately
       document.querySelectorAll('.selected-outfit .outfit-item').forEach((card) => {
         if (extractDressIdFromElement(card) === Number(dressid)) {
           card.classList.toggle('owned', action === 'add');
         }
       });
 
-      // Re-run badges if already scanned, and refresh modal if open
       if (document.querySelector('.filh-card-badge')) {
         scanExplorePage();
       }
       refreshOpenModalPanel();
     } catch (err) {
-      showToast('❌ ' + (err.message || '操作失败'));
+      showToast('❌ ' + (err.message || t('操作失败', 'Update failed')));
       btnEl.textContent = prevText;
       btnEl.disabled = false;
       btnEl.classList.remove('busy');
@@ -929,7 +1095,14 @@
     if (!state.ready || !state.evaluator) return;
     const { styles, labels } = readTagExplorerSelection();
     if (styles.length === 0 && labels.length === 0) {
-      if (notify) showToast('请先在页面上方选择风格或关卡，再点「标候选差值」');
+      if (notify) {
+        showToast(
+          t(
+            '请先在页面上方选择风格或关卡，再点「标候选差值」',
+            'Select styles or a stage above first, then click Score Deltas.'
+          )
+        );
+      }
       return;
     }
 
@@ -952,23 +1125,37 @@
       badge.className = 'filh-cand-delta';
       if (res.delta > 0) {
         badge.classList.add('up');
-        badge.textContent = `整套 +${res.delta}`;
-        badge.title = `装入你的最优 13 部位后：${res.baselineScore} → ${res.withScore} (+${res.delta})`;
+        badge.textContent = t(`整套 +${res.delta}`, `Full +${res.delta}`);
+        badge.title = t(
+          `装入你的最优 13 部位后：${res.baselineScore} → ${res.withScore} (+${res.delta})`,
+          `Full 13-slot score: ${res.baselineScore} → ${res.withScore} (+${res.delta})`
+        );
       } else if (res.delta === 0) {
         badge.classList.add('eq');
-        badge.textContent = '整套持平';
-        badge.title = `与你当前衣柜最优整套同分 (${res.baselineScore})`;
+        badge.textContent = t('整套持平', 'Full Tie');
+        badge.title = t(
+          `与你当前衣柜最优整套同分 (${res.baselineScore})`,
+          `Ties your current best full outfit (${res.baselineScore})`
+        );
       } else {
         badge.classList.add('down');
-        badge.textContent = `整套 ${res.delta}`;
-        badge.title = `装入最优整套后为 ${res.withScore}，低于当前最优 ${res.baselineScore}`;
+        badge.textContent = t(`整套 ${res.delta}`, `Full ${res.delta}`);
+        badge.title = t(
+          `装入最优整套后为 ${res.withScore}，低于当前最优 ${res.baselineScore}`,
+          `Full 13-slot score ${res.withScore}, below your best ${res.baselineScore}`
+        );
       }
       scoreEl.appendChild(badge);
       count++;
     });
 
     if (notify) {
-      showToast(`已为 ${count} 件可见候选服饰标出「整套 13 部位真实分差」（基准 ${ctx.baselineScore.display} 分）`);
+      showToast(
+        t(
+          `已为 ${count} 件可见候选服饰标出「整套 13 部位真实分差」（基准 ${ctx.baselineScore.display} 分）`,
+          `Annotated ${count} visible items with full 13-slot deltas (baseline ${ctx.baselineScore.display})`
+        )
+      );
     }
   }
 
@@ -981,17 +1168,8 @@
     if (existing) existing.remove();
 
     const partnerOrder = [400001, 400002, 400003, 400004];
-    const partnerLabels = {
-      400001: '关存',
-      400002: '顾星尘',
-      400003: '言一驰',
-      400004: '夏木'
-    };
-
     const detected = readTagExplorerSelection();
 
-    // Cascading selector state:
-    // category: 'fs' (时装周) | 'dl' (约会) | 'custom' (仅从当前页/单品自测打开时作为初始态)
     let category = opts.mode || (detected.styles.length > 0 ? 'custom' : 'fs');
     let selectedFsId =
       opts.fsId ||
@@ -1000,21 +1178,18 @@
     let selectedDlId = opts.dlId || null;
     let onlyLabeledDating = false;
 
-    // Optional candidate comparison (when clicked from a specific outfit's modal!)
     let compareCandidate = opts.compareCandidate || null;
-    let viewVariant = 'baseline'; // 'baseline' (当前衣柜最高) | 'withCand' (穿上候选件后最高)
+    let viewVariant = 'baseline';
 
     let activeStyles = [];
     let activeLabels = [];
-    let activeTitle = '';
+    let customTitle = opts.title || '';
 
-    // Initialize from opts
     if (opts.mode === 'fs' && selectedFsId) {
       const fs = state.siteData.fashionShows.find((x) => x.id === selectedFsId);
       if (fs) {
         activeStyles = fs.styles;
         activeLabels = fs.labels;
-        activeTitle = `🏆 时装周：${Parser.localize(fs.name)}`;
       }
     } else if (opts.mode === 'dl' && selectedDlId) {
       const dl = state.siteData.datingLevels.find((x) => x.id === selectedDlId);
@@ -1022,24 +1197,34 @@
         selectedPartnerId = dl.prinid;
         activeStyles = dl.styles;
         activeLabels = dl.labels;
-        activeTitle = `💕 约会：${Parser.localize(dl.partner)} ${formatDatingStageName(dl)}`;
       }
     } else if (opts.mode === 'custom' && opts.styles) {
       activeStyles = opts.styles;
       activeLabels = opts.labels || [];
-      activeTitle = opts.title || '自定义条件';
     } else if (detected.styles.length > 0 || detected.labels.length > 0) {
       category = 'custom';
       activeStyles = detected.styles;
       activeLabels = detected.labels;
-      activeTitle = '当前页面所选条件';
+      customTitle = '';
     } else if (state.siteData.fashionShows[0]) {
       category = 'fs';
       const fs = state.siteData.fashionShows[0];
       selectedFsId = fs.id;
       activeStyles = fs.styles;
       activeLabels = fs.labels;
-      activeTitle = `🏆 时装周：${Parser.localize(fs.name)}`;
+    }
+
+    function computeActiveTitle() {
+      if (category === 'fs') {
+        const fs = state.siteData.fashionShows.find((x) => x.id === selectedFsId);
+        if (fs) return `🏆 ${t('时装周：', 'Fashion Show: ')}${Parser.localize(fs.name)}`;
+      } else if (category === 'dl') {
+        const dl = state.siteData.datingLevels.find((x) => x.id === selectedDlId);
+        if (dl) {
+          return `💕 ${t('约会：', 'Dating: ')}${I18n.getPartnerName(dl.prinid)} ${formatDatingStageName(dl)}`;
+        }
+      }
+      return customTitle || t('当前页面所选条件', 'Selected Page Tags');
     }
 
     function getPartnerStages(prinid, onlyLabeled) {
@@ -1050,8 +1235,12 @@
 
     const backdrop = document.createElement('div');
     backdrop.className = 'filh-drawer-backdrop filh-optimal-backdrop';
+    function closeDrawer() {
+      state.rerenderOptimalDrawer = null;
+      backdrop.remove();
+    }
     backdrop.onclick = (e) => {
-      if (e.target === backdrop) backdrop.remove();
+      if (e.target === backdrop) closeDrawer();
     };
 
     const drawer = document.createElement('div');
@@ -1060,6 +1249,10 @@
     document.body.appendChild(backdrop);
 
     function renderDrawerContent() {
+      if (!backdrop.isConnected) {
+        state.rerenderOptimalDrawer = null;
+        return;
+      }
       const ctx = state.evaluator.getContext(activeStyles, activeLabels);
       const candEval = compareCandidate
         ? Optimizer.evaluateCandidateInContext(ctx, compareCandidate)
@@ -1069,7 +1262,6 @@
       const displayOutfit = showingWithCand ? candEval.withOutfit : ctx.baselineOutfit;
       const displayScore = showingWithCand ? candEval.withScore : ctx.baselineScore.display;
 
-      // Also compute forced-Dress optimal full outfit vs forced-Top+Bottom optimal full outfit
       let bestFullDressRaw = -1;
       let bestFullDressIdx = 0;
       let bestFullTBRaw = -1;
@@ -1097,13 +1289,9 @@
         activeLabels
       ).display;
 
-      const stylesStr = activeStyles.map(getStyleName).join(' + ') || '无';
-      const labelsStr = activeLabels.map(getLabelName).join('、') || '无（纯风格）';
-
-      // Cascading Dropdown HTML:
-      // 1) Category selector: 时装周 / 约会
-      // 2a) If 时装周 -> Fashion Show theme dropdown
-      // 2b) If 约会 -> Character dropdown (关存 / 顾星尘 / 言一驰 / 夏木) + Stage dropdown
+      const activeTitle = computeActiveTitle();
+      const stylesStr = activeStyles.map(getStyleName).join(' + ') || t('无', 'None');
+      const labelsStr = joinLabels(activeLabels);
       const catSelectValue = category === 'dl' ? 'dl' : 'fs';
 
       let subSelectorHtml = '';
@@ -1118,9 +1306,13 @@
           .join('');
         subSelectorHtml = `
           <div class="filh-cascade-row">
-            <span class="filh-cascade-label">选择主题</span>
+            <span class="filh-cascade-label">${t('选择主题', 'Theme')}</span>
             <select class="filh-select" data-action="pick-fs">
-              ${category !== 'fs' ? '<option value="" selected>-- 请选择时装周主题 --</option>' : ''}
+              ${
+                category !== 'fs'
+                  ? `<option value="" selected>${t('-- 请选择时装周主题 --', '-- Select Fashion Show theme --')}</option>`
+                  : ''
+              }
               ${fsOptions}
             </select>
           </div>
@@ -1130,7 +1322,10 @@
           .map((pid) => {
             const cnt = getPartnerStages(pid, onlyLabeledDating).length;
             const sel = pid === selectedPartnerId ? 'selected' : '';
-            return `<option value="${pid}" ${sel}>${escapeHtml(partnerLabels[pid])}（${cnt} 关）</option>`;
+            return `<option value="${pid}" ${sel}>${escapeHtml(I18n.getPartnerName(pid))}${t(
+              `（${cnt} 关）`,
+              ` (${cnt} stages)`
+            )}</option>`;
           })
           .join('');
 
@@ -1142,38 +1337,45 @@
           .map((dl) => {
             const sel = dl.id === selectedDlId && category === 'dl' ? 'selected' : '';
             const st = dl.styles.map(getStyleName).join('+');
-            const lb = dl.labels.length > 0 ? ' · 🏷️' + dl.labels.map(getLabelName).join('、') : '';
+            const lb = dl.labels.length > 0 ? ' · 🏷️' + joinLabels(dl.labels) : '';
             return `<option value="${dl.id}" ${sel}>${escapeHtml(formatDatingStageName(dl))} [${escapeHtml(st)}${escapeHtml(lb)}]</option>`;
           })
           .join('');
 
         subSelectorHtml = `
           <div class="filh-cascade-row">
-            <span class="filh-cascade-label">选择角色</span>
+            <span class="filh-cascade-label">${t('选择角色', 'Partner')}</span>
             <select class="filh-select" data-action="pick-partner">${partnerOptions}</select>
             <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#554670;cursor:pointer;white-space:nowrap;">
               <input type="checkbox" data-action="toggle-only-labeled" ${onlyLabeledDating ? 'checked' : ''} />
-              仅看带标签关卡
+              ${t('仅看带标签关卡', 'Labeled only')}
             </label>
           </div>
           <div class="filh-cascade-row">
-            <span class="filh-cascade-label">选择关卡</span>
+            <span class="filh-cascade-label">${t('选择关卡', 'Stage')}</span>
             <select class="filh-select" data-action="pick-dl">${dlOptions}</select>
           </div>
         `;
       }
 
-      // Candidate vs Baseline toggle tabs (when opened from a specific outfit's modal)
       const compareTabsHtml = candEval
         ? `
           <div class="filh-compare-tabs">
             <button class="filh-compare-tab ${!showingWithCand ? 'active' : ''}" data-action="view-variant" data-variant="baseline">
-              📦 当前衣柜最高搭配：${candEval.baselineScore.toLocaleString()} 分
+              📦 ${t(
+                `当前衣柜最高搭配：${candEval.baselineScore.toLocaleString()} 分`,
+                `Current Best: ${candEval.baselineScore.toLocaleString()}`
+              )}
             </button>
             <button class="filh-compare-tab ${showingWithCand ? 'active' : ''}" data-action="view-variant" data-variant="withCand">
-              ✨ 穿上「${escapeHtml(getItemName(compareCandidate.dressid))}」后：${candEval.withScore.toLocaleString()} 分 (${
-                candEval.delta > 0 ? '+' + candEval.delta : candEval.delta
-              })
+              ✨ ${t(
+                `穿上${escapeHtml(quoteItem(compareCandidate.dressid))}后：${candEval.withScore.toLocaleString()} 分 (${
+                  candEval.delta > 0 ? '+' + candEval.delta : candEval.delta
+                })`,
+                `With ${escapeHtml(quoteItem(compareCandidate.dressid))}: ${candEval.withScore.toLocaleString()} (${
+                  candEval.delta > 0 ? '+' + candEval.delta : candEval.delta
+                })`
+              )}
             </button>
           </div>
         `
@@ -1188,14 +1390,14 @@
             (!ctx.baselineOutfit[s] || ctx.baselineOutfit[s].dressid !== it.dressid);
           const changedTag = isChanged
             ? it.dressid === compareCandidate.dressid
-              ? ' · ✨新衣'
-              : ' · 🔄联动'
+              ? t(' · ✨新衣', ' · ✨New')
+              : t(' · 🔄联动', ' · 🔄Synergy')
             : '';
           return `
             <div class="filh-slot-item ${isChanged ? 'filh-changed' : ''}">
               <img src="./outfits/${it.dressid}.png" alt="" />
               <div class="filh-slot-meta">
-                <div class="filh-slot-type">${escapeHtml(Optimizer.SLOT_LABELS_CN[s])} · 单件 ${single}${changedTag}</div>
+                <div class="filh-slot-type">${escapeHtml(I18n.getSlotName(s))} · ${t('单件', 'Item')} ${single}${changedTag}</div>
                 <div class="filh-slot-name" title="${escapeHtml(getItemName(it.dressid))}">${escapeHtml(
                   getItemName(it.dressid)
                 )}</div>
@@ -1214,23 +1416,34 @@
         const curStars = getDatingStars(displayScore, activeDlStage);
         drawerStarHtml = `
           <div style="font-weight:600;font-size:12px;margin-top:6px;">
-            ⭐ 当前评星：${formatStarIcons(curStars)}<span class="filh-hl">分数线：1★ ${activeDlStage.star1.toLocaleString()} · 2★ ${activeDlStage.star2.toLocaleString()} · 3★ ${activeDlStage.star3.toLocaleString()}</span>
+            ⭐ ${t('当前评星：', 'Stars: ')}${formatStarIcons(curStars)}<span class="filh-hl">${t(
+              '分数线：',
+              'Targets: '
+            )}1★ ${activeDlStage.star1.toLocaleString()} · 2★ ${activeDlStage.star2.toLocaleString()} · 3★ ${activeDlStage.star3.toLocaleString()}</span>
           </div>
         `;
       }
 
+      const partnerListLabel = partnerOrder.map((p) => I18n.getPartnerName(p)).join(' / ');
+
       drawer.innerHTML = `
         <div class="filh-drawer-header">
-          <h3>⚡ 13 部位全局最优搭配（精确 Top-6 算分）</h3>
+          <h3>⚡ ${t('13 部位全局最优搭配（精确 Top-6 算分）', 'Optimal 13-Slot Outfit (Exact Top-6 Solver)')}</h3>
           <button class="filh-drawer-close" data-action="close">×</button>
         </div>
         <div class="filh-drawer-body">
           <div class="filh-cascade-bar">
             <div class="filh-cascade-row">
-              <span class="filh-cascade-label">选择模式</span>
+              <span class="filh-cascade-label">${t('选择模式', 'Mode')}</span>
               <select class="filh-select" data-action="pick-category">
-                <option value="fs" ${catSelectValue === 'fs' ? 'selected' : ''}>🏆 时装周（纯风格 · 共 ${state.siteData.fashionShows.length} 主题）</option>
-                <option value="dl" ${catSelectValue === 'dl' ? 'selected' : ''}>💕 约会（关存 / 顾星尘 / 言一驰 / 夏木）</option>
+                <option value="fs" ${catSelectValue === 'fs' ? 'selected' : ''}>🏆 ${t(
+                  `时装周（纯风格 · 共 ${state.siteData.fashionShows.length} 主题）`,
+                  `Fashion Show (Styles only · ${state.siteData.fashionShows.length} themes)`
+                )}</option>
+                <option value="dl" ${catSelectValue === 'dl' ? 'selected' : ''}>💕 ${t(
+                  `约会（${partnerListLabel}）`,
+                  `Dating (${partnerListLabel})`
+                )}</option>
               </select>
             </div>
             ${subSelectorHtml}
@@ -1241,12 +1454,14 @@
           <div class="filh-verdict owned" style="margin-bottom:0;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
               <span>${escapeHtml(activeTitle)}</span>
-              <span style="font-size:17px;">${showingWithCand ? '试穿综合分' : '最高综合分'}：<b>${displayScore.toLocaleString()}</b></span>
+              <span style="font-size:17px;">${
+                showingWithCand ? t('试穿综合分', 'Preview Score') : t('最高综合分', 'Max Score')
+              }${t('：', ': ')}<b>${displayScore.toLocaleString()}</b></span>
             </div>
             <div style="font-weight:500;font-size:12px;margin-top:5px;">
-              风格：${escapeHtml(stylesStr)}${
+              ${t('风格：', 'Styles: ')}${escapeHtml(stylesStr)}${
                 activeLabels.length > 0
-                  ? `<span class="filh-hl">标签：${escapeHtml(labelsStr)}</span>`
+                  ? `<span class="filh-hl">${t('标签：', 'Label: ')}${escapeHtml(labelsStr)}</span>`
                   : ''
               }
             </div>
@@ -1257,12 +1472,24 @@
             !showingWithCand
               ? `
             <div class="filh-body-box" style="margin-bottom:0;">
-              <b>👗 你当前衣柜「连身装」 vs 「上衣 + 下装」整套最终总分对比：</b><br/>
-              • 穿连身装方案整套最高：<b>${fullDressScore.toLocaleString()}</b> 分（连身装单件最高 ${ctx.bestDressScore.display}）<br/>
-              • 穿上下装方案整套最高：<b>${fullTBScore.toLocaleString()}</b> 分（上下装两件最优组合 ${ctx.bestPairScore.display}）<br/>
-              👉 推荐：<b>${fullDressScore >= fullTBScore ? '穿连身装' : '穿上下装'}</b>（领先 ${Math.abs(
-                fullDressScore - fullTBScore
-              )} 分）
+              <b>👗 ${t(
+                '你当前衣柜「连身装」 vs 「上衣 + 下装」整套最终总分对比：',
+                'Full 13-Slot Comparison: Dress vs Top + Bottom:'
+              )}</b><br/>
+              • ${t('穿连身装方案整套最高：', 'Best full outfit with Dress: ')}<b>${fullDressScore.toLocaleString()}</b>${t(
+                ` 分（连身装单件最高 ${ctx.bestDressScore.display}）`,
+                ` (best Dress piece: ${ctx.bestDressScore.display})`
+              )}<br/>
+              • ${t('穿上下装方案整套最高：', 'Best full outfit with Top+Bottom: ')}<b>${fullTBScore.toLocaleString()}</b>${t(
+                ` 分（上下装两件最优组合 ${ctx.bestPairScore.display}）`,
+                ` (best Top+Bottom pair: ${ctx.bestPairScore.display})`
+              )}<br/>
+              👉 ${t('推荐：', 'Best choice: ')}<b>${
+                fullDressScore >= fullTBScore ? t('穿连身装', 'Wear Dress') : t('穿上下装', 'Wear Top + Bottom')
+              }</b>${t(
+                `（领先 ${Math.abs(fullDressScore - fullTBScore)} 分）`,
+                ` (+${Math.abs(fullDressScore - fullTBScore)} ahead)`
+              )}
             </div>
           `
               : ''
@@ -1270,15 +1497,17 @@
 
           ${
             state.ownedIds.size === 0
-              ? `<div style="color:#b45309;font-size:12.5px;">⚠️ 当前衣柜为空或未登录，请先登录账号并同步衣柜后再计算。</div>`
+              ? `<div style="color:#b45309;font-size:12.5px;">⚠️ ${t(
+                  '当前衣柜为空或未登录，请先登录账号并同步衣柜后再计算。',
+                  'Wardrobe is empty or not signed in. Please sign in and sync first.'
+                )}</div>`
               : `<div class="filh-outfit-grid">${slotCardsHtml}</div>`
           }
         </div>
       `;
 
-      drawer.querySelector('[data-action="close"]').onclick = () => backdrop.remove();
+      drawer.querySelector('[data-action="close"]').onclick = () => closeDrawer();
 
-      // 1. Category changed (时装周 <-> 约会)
       const catSel = drawer.querySelector('[data-action="pick-category"]');
       if (catSel) {
         catSel.onchange = (e) => {
@@ -1293,7 +1522,6 @@
               selectedFsId = fs.id;
               activeStyles = fs.styles;
               activeLabels = fs.labels;
-              activeTitle = `🏆 时装周：${Parser.localize(fs.name)}`;
             }
           } else {
             category = 'dl';
@@ -1303,14 +1531,12 @@
               selectedDlId = dl.id;
               activeStyles = dl.styles;
               activeLabels = dl.labels;
-              activeTitle = `💕 约会：${Parser.localize(dl.partner)} ${formatDatingStageName(dl)}`;
             }
           }
           renderDrawerContent();
         };
       }
 
-      // 2a. Fashion Show theme changed
       const fsSel = drawer.querySelector('[data-action="pick-fs"]');
       if (fsSel) {
         fsSel.onchange = (e) => {
@@ -1321,13 +1547,11 @@
             selectedFsId = fs.id;
             activeStyles = fs.styles;
             activeLabels = fs.labels;
-            activeTitle = `🏆 时装周：${Parser.localize(fs.name)}`;
             renderDrawerContent();
           }
         };
       }
 
-      // 2b. Partner changed (关存 / 顾星尘 / 言一驰 / 夏木)
       const partnerSel = drawer.querySelector('[data-action="pick-partner"]');
       if (partnerSel) {
         partnerSel.onchange = (e) => {
@@ -1339,13 +1563,11 @@
             selectedDlId = dl.id;
             activeStyles = dl.styles;
             activeLabels = dl.labels;
-            activeTitle = `💕 约会：${Parser.localize(dl.partner)} ${formatDatingStageName(dl)}`;
           }
           renderDrawerContent();
         };
       }
 
-      // 2c. Only labeled dating stages checkbox
       const onlyLabCheck = drawer.querySelector('[data-action="toggle-only-labeled"]');
       if (onlyLabCheck) {
         onlyLabCheck.onchange = (e) => {
@@ -1356,13 +1578,11 @@
             selectedDlId = dl.id;
             activeStyles = dl.styles;
             activeLabels = dl.labels;
-            activeTitle = `💕 约会：${Parser.localize(dl.partner)} ${formatDatingStageName(dl)}`;
           }
           renderDrawerContent();
         };
       }
 
-      // 2d. Specific dating stage changed
       const dlSel = drawer.querySelector('[data-action="pick-dl"]');
       if (dlSel) {
         dlSel.onchange = (e) => {
@@ -1373,13 +1593,11 @@
             selectedDlId = dl.id;
             activeStyles = dl.styles;
             activeLabels = dl.labels;
-            activeTitle = `💕 约会：${Parser.localize(dl.partner)} ${formatDatingStageName(dl)}`;
             renderDrawerContent();
           }
         };
       }
 
-      // 3. Variant toggle (Baseline vs With Candidate)
       drawer.querySelectorAll('[data-action="view-variant"]').forEach((btn) => {
         btn.onclick = () => {
           viewVariant = btn.dataset.variant;
@@ -1388,6 +1606,7 @@
       });
     }
 
+    state.rerenderOptimalDrawer = renderDrawerContent;
     renderDrawerContent();
   }
 
@@ -1400,25 +1619,22 @@
     if (existing) existing.remove();
 
     const partnerOrder = [400001, 400002, 400003, 400004];
-    const partnerLabels = {
-      400001: '关存',
-      400002: '顾星尘',
-      400003: '言一驰',
-      400004: '夏木'
-    };
 
-    // Compute live wardrobe score & stars for every dating stage once (< 35ms)
     const progressList = state.evaluator.scanAllDatingProgress();
     const progressById = new Map();
     for (const p of progressList) progressById.set(p.stage.id, p);
 
     let activePartner = 400001;
-    let filterMode = state.clearedIds.size > 0 ? 'uncleared' : 'all'; // 'uncleared' | 'all' | 'cleared'
+    let filterMode = state.clearedIds.size > 0 ? 'uncleared' : 'all';
 
     const backdrop = document.createElement('div');
     backdrop.className = 'filh-drawer-backdrop filh-progress-backdrop';
+    function closeProgress() {
+      state.rerenderProgressDrawer = null;
+      backdrop.remove();
+    }
     backdrop.onclick = (e) => {
-      if (e.target === backdrop) backdrop.remove();
+      if (e.target === backdrop) closeProgress();
     };
 
     const drawer = document.createElement('div');
@@ -1427,7 +1643,6 @@
     backdrop.appendChild(drawer);
     document.body.appendChild(backdrop);
 
-    // Hidden file input for importing progress JSON
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.json,application/json';
@@ -1445,10 +1660,15 @@
           state.settings.focusUncleared = imported.focusUncleared;
         }
         syncStageProgress();
-        showToast(`📥 已成功导入三星进度：共 ${state.clearedIds.size} 关已三星！`);
+        showToast(
+          t(
+            `📥 已成功导入三星进度：共 ${state.clearedIds.size} 关已三星！`,
+            `📥 Imported 3★ progress: ${state.clearedIds.size} stages cleared!`
+          )
+        );
         renderProgressBody();
       } catch (err) {
-        showToast('❌ 导入失败：' + (err.message || 'JSON 格式错误'));
+        showToast('❌ ' + t('导入失败：', 'Import failed: ') + (err.message || 'Invalid JSON'));
       } finally {
         fileInput.value = '';
       }
@@ -1464,28 +1684,36 @@
         d.getDate()
       ).padStart(2, '0')}`;
       a.href = url;
-      a.download = `pengran-3star-progress-${dateStr}.json`;
+      a.download = `fil-3star-progress-${dateStr}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast(`📤 已导出进度文件（已三星 ${state.clearedIds.size} 关）`);
+      showToast(
+        t(
+          `📤 已导出进度文件（已三星 ${state.clearedIds.size} 关）`,
+          `📤 Exported progress (${state.clearedIds.size} 3★ stages)`
+        )
+      );
     }
 
     function renderProgressBody() {
+      if (!backdrop.isConnected) {
+        state.rerenderProgressDrawer = null;
+        return;
+      }
       const allStages = state.siteData.datingLevels;
       const totalAll = allStages.length;
       const clearedAll = allStages.filter((dl) => state.clearedIds.has(dl.id)).length;
       const unclearedAll = totalAll - clearedAll;
 
-      // Per-partner tab stats
       const partnerTabsHtml = partnerOrder
         .map((pid) => {
           const list = allStages.filter((dl) => dl.prinid === pid);
           const done = list.filter((dl) => state.clearedIds.has(dl.id)).length;
           return `
             <button class="filh-tab ${activePartner === pid ? 'active' : ''}" data-action="prog-partner" data-pid="${pid}">
-              ${escapeHtml(partnerLabels[pid])} (${done}/${list.length})
+              ${escapeHtml(I18n.getPartnerName(pid))} (${done}/${list.length})
             </button>
           `;
         })
@@ -1505,7 +1733,6 @@
         return true;
       });
 
-      // Group filtered stages by chapter (mapid)
       const chaptersMap = new Map();
       for (const dl of filtered) {
         if (!chaptersMap.has(dl.mapid)) chaptersMap.set(dl.mapid, []);
@@ -1516,8 +1743,11 @@
       if (filtered.length === 0) {
         chaptersHtml = `<div style="text-align:center;color:#6b7280;padding:24px 0;">${
           filterMode === 'uncleared'
-            ? '🎉 太棒了！当前角色的关卡已经全部标为三星通关啦！'
-            : '当前筛选下没有关卡。'
+            ? t(
+                '🎉 太棒了！当前角色的关卡已经全部标为三星通关啦！',
+                '🎉 Awesome! All stages for this partner are marked 3★ cleared!'
+              )
+            : t('当前筛选下没有关卡。', 'No stages match this filter.')
         }</div>`;
       } else {
         for (const [mapid, list] of chaptersMap.entries()) {
@@ -1532,15 +1762,18 @@
               const stText = dl.styles.map(getStyleName).join(' + ');
               const lbHtml =
                 dl.labels.length > 0
-                  ? `<span class="filh-hl">标签：${escapeHtml(dl.labels.map(getLabelName).join('、'))}</span>`
+                  ? `<span class="filh-hl">${t('标签：', 'Label: ')}${escapeHtml(joinLabels(dl.labels))}</span>`
                   : '';
 
               let scoreHtml = '';
               if (prog) {
                 if (prog.stars === 3) {
-                  scoreHtml = `<div class="filh-stage-score star3">衣柜可 3★<br/><small style="font-weight:500;">${prog.score.toLocaleString()} / ${dl.star3.toLocaleString()}</small></div>`;
+                  scoreHtml = `<div class="filh-stage-score star3">${t('衣柜可 3★', 'Can 3★')}<br/><small style="font-weight:500;">${prog.score.toLocaleString()} / ${dl.star3.toLocaleString()}</small></div>`;
                 } else {
-                  scoreHtml = `<div class="filh-stage-score under3">衣柜 ${prog.stars}★<br/><small style="font-weight:500;">差 ${prog.gapTo3.toLocaleString()} 分满3★</small></div>`;
+                  scoreHtml = `<div class="filh-stage-score under3">${t(`衣柜 ${prog.stars}★`, `Now ${prog.stars}★`)}<br/><small style="font-weight:500;">${t(
+                    `差 ${prog.gapTo3.toLocaleString()} 分满3★`,
+                    `Need +${prog.gapTo3.toLocaleString()} for 3★`
+                  )}</small></div>`;
                 }
               }
 
@@ -1554,7 +1787,7 @@
                     </div>
                   </label>
                   ${scoreHtml}
-                  <button class="filh-btn filh-btn-secondary" style="padding:4px 8px;font-size:11px;flex-shrink:0;" data-action="prog-open-stage" data-stage-id="${dl.id}">搭配 ▸</button>
+                  <button class="filh-btn filh-btn-secondary" style="padding:4px 8px;font-size:11px;flex-shrink:0;" data-action="prog-open-stage" data-stage-id="${dl.id}">${t('搭配 ▸', 'Outfit ▸')}</button>
                 </div>
               `;
             })
@@ -1563,9 +1796,16 @@
           chaptersHtml += `
             <div class="filh-chapter-group">
               <div class="filh-chapter-header">
-                <span>第 ${mapid} 章（已三星 ${doneInChapter} / ${allInChapter.length}）</span>
+                <span>${t(
+                  `第 ${mapid} 章（已三星 ${doneInChapter} / ${allInChapter.length}）`,
+                  `Chapter ${mapid} (3★: ${doneInChapter} / ${allInChapter.length})`
+                )}</span>
                 <button class="filh-btn filh-btn-secondary" style="padding:3px 8px;font-size:11px;" data-action="toggle-chapter" data-mapid="${mapid}" data-mark="${allChapterCleared ? '0' : '1'}">
-                  ${allChapterCleared ? '取消本章' : '本章全标三星'}
+                  ${
+                    allChapterCleared
+                      ? t('取消本章', 'Unmark Chapter')
+                      : t('本章全标三星', 'Mark Chapter 3★')
+                  }
                 </button>
               </div>
               ${rowsHtml}
@@ -1576,22 +1816,33 @@
 
       drawer.innerHTML = `
         <div class="filh-drawer-header">
-          <h3>📋 约会三星通关进度管理（1★/2★ 均计为未通关）</h3>
+          <h3>📋 ${t('约会三星通关进度管理（1★/2★ 均计为未通关）', '3★ Dating Stage Progress (1★/2★ count as uncleared)')}</h3>
           <button class="filh-drawer-close" data-action="close">×</button>
         </div>
         <div class="filh-drawer-body">
           <div class="filh-progress-summary">
             <div>
-              <div style="font-weight:700;font-size:13.5px;">总进度：已三星 ${clearedAll} / ${totalAll} 关（还差 <span style="color:#b45309;">${unclearedAll}</span> 关待三星）</div>
+              <div style="font-weight:700;font-size:13.5px;">${t(
+                `总进度：已三星 ${clearedAll} / ${totalAll} 关（还差 <span style="color:#b45309;">${unclearedAll}</span> 关待三星）`,
+                `Total 3★: ${clearedAll} / ${totalAll} (<span style="color:#b45309;">${unclearedAll}</span> remaining)`
+              )}</div>
               <label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:#4c1d95;font-weight:600;cursor:pointer;">
                 <input type="checkbox" data-action="prog-toggle-focus" ${state.settings.focusUncleared ? 'checked' : ''} />
-                🎯 开启「约会仅聚焦未三星关卡」（扫页角标 & 弹窗只看未三星）
+                🎯 ${t(
+                  '开启「约会仅聚焦未三星关卡」（扫页角标 & 弹窗只看未三星）',
+                  'Focus only on uncleared 3★ stages (for page scan & modals)'
+                )}
               </label>
             </div>
             <div class="filh-progress-actions">
-              <button class="filh-btn filh-btn-primary" data-action="auto-detect-3star" title="用你当前衣柜分数自动勾选所有已达 3★ 线的关卡">⚡ 按衣柜自动识别 3★</button>
-              <button class="filh-btn filh-btn-secondary" data-action="export-progress">📤 导出进度</button>
-              <button class="filh-btn filh-btn-secondary" data-action="import-progress">📥 导入进度</button>
+              <button class="filh-btn filh-btn-primary" data-action="auto-detect-3star" title="${escapeHtml(
+                t(
+                  '用你当前衣柜分数自动勾选所有已达 3★ 线的关卡',
+                  'Automatically mark stages where your wardrobe already reaches 3★'
+                )
+              )}">⚡ ${t('按衣柜自动识别 3★', 'Auto-detect 3★')}</button>
+              <button class="filh-btn filh-btn-secondary" data-action="export-progress">📤 ${t('导出进度', 'Export')}</button>
+              <button class="filh-btn filh-btn-secondary" data-action="import-progress">📥 ${t('导入进度', 'Import')}</button>
             </div>
           </div>
 
@@ -1599,13 +1850,13 @@
 
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
             <div class="filh-pill-filter">
-              <button class="filh-pill-btn ${filterMode === 'uncleared' ? 'active' : ''}" data-action="prog-filter" data-mode="uncleared">🎯 仅看未三星 (${pUncleared})</button>
-              <button class="filh-pill-btn ${filterMode === 'all' ? 'active' : ''}" data-action="prog-filter" data-mode="all">全部 (${partnerStages.length})</button>
-              <button class="filh-pill-btn ${filterMode === 'cleared' ? 'active' : ''}" data-action="prog-filter" data-mode="cleared">✅ 已三星 (${pCleared})</button>
+              <button class="filh-pill-btn ${filterMode === 'uncleared' ? 'active' : ''}" data-action="prog-filter" data-mode="uncleared">🎯 ${t('仅看未三星', 'Uncleared')} (${pUncleared})</button>
+              <button class="filh-pill-btn ${filterMode === 'all' ? 'active' : ''}" data-action="prog-filter" data-mode="all">${t('全部', 'All')} (${partnerStages.length})</button>
+              <button class="filh-pill-btn ${filterMode === 'cleared' ? 'active' : ''}" data-action="prog-filter" data-mode="cleared">✅ ${t('已三星', '3★ Done')} (${pCleared})</button>
             </div>
             <div style="display:flex;gap:6px;">
-              <button class="filh-btn filh-btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-action="partner-mark-all">本角色全标三星</button>
-              <button class="filh-btn filh-btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-action="partner-clear-all">本角色清空</button>
+              <button class="filh-btn filh-btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-action="partner-mark-all">${t('本角色全标三星', 'Mark All 3★')}</button>
+              <button class="filh-btn filh-btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-action="partner-clear-all">${t('本角色清空', 'Clear All')}</button>
             </div>
           </div>
 
@@ -1615,21 +1866,26 @@
         </div>
       `;
 
-      drawer.querySelector('[data-action="close"]').onclick = () => backdrop.remove();
+      drawer.querySelector('[data-action="close"]').onclick = () => closeProgress();
 
       drawer.querySelector('[data-action="prog-toggle-focus"]').onchange = (e) => {
         state.settings.focusUncleared = !!e.target.checked;
         syncStageProgress();
         showToast(
           state.settings.focusUncleared
-            ? '🎯 已开启「约会仅聚焦未三星关卡」'
-            : '已关闭未三星聚焦'
+            ? t('🎯 已开启「约会仅聚焦未三星关卡」', '🎯 Focusing only on uncleared 3★ stages')
+            : t('已关闭未三星聚焦', 'Uncleared stage focus OFF')
         );
       };
 
       drawer.querySelector('[data-action="auto-detect-3star"]').onclick = () => {
         if (!state.loggedIn || state.ownedIds.size === 0) {
-          showToast('⚠️ 请先登录账号并同步衣柜后再自动识别');
+          showToast(
+            t(
+              '⚠️ 请先登录账号并同步衣柜后再自动识别',
+              '⚠️ Sign in and sync your wardrobe before auto-detecting'
+            )
+          );
           return;
         }
         const nextSet = new Set();
@@ -1647,7 +1903,12 @@
         state.settings.focusUncleared = true;
         filterMode = 'uncleared';
         syncStageProgress();
-        showToast(`⚡ 自动识别完成：${reached3} 关已满 3★，还剩 ${under3} 关待三星（已自动开启聚焦模式）`);
+        showToast(
+          t(
+            `⚡ 自动识别完成：${reached3} 关已满 3★，还剩 ${under3} 关待三星（已自动开启聚焦模式）`,
+            `⚡ Auto-detected: ${reached3} stages at 3★, ${under3} remaining (focus mode ON)`
+          )
+        );
         renderProgressBody();
       };
 
@@ -1668,17 +1929,21 @@
         };
       });
 
-      drawer.querySelector('[data-action="partner-mark-all"]').onclick = () => {
-        for (const dl of partnerStages) state.clearedIds.add(dl.id);
-        syncStageProgress();
-        renderProgressBody();
-      };
+      drawer.querySelectorAll('[data-action="partner-mark-all"]').forEach((btn) => {
+        btn.onclick = () => {
+          for (const dl of partnerStages) state.clearedIds.add(dl.id);
+          syncStageProgress();
+          renderProgressBody();
+        };
+      });
 
-      drawer.querySelector('[data-action="partner-clear-all"]').onclick = () => {
-        for (const dl of partnerStages) state.clearedIds.delete(dl.id);
-        syncStageProgress();
-        renderProgressBody();
-      };
+      drawer.querySelectorAll('[data-action="partner-clear-all"]').forEach((btn) => {
+        btn.onclick = () => {
+          for (const dl of partnerStages) state.clearedIds.delete(dl.id);
+          syncStageProgress();
+          renderProgressBody();
+        };
+      });
 
       drawer.querySelectorAll('[data-action="toggle-chapter"]').forEach((btn) => {
         btn.onclick = () => {
@@ -1713,6 +1978,7 @@
       });
     }
 
+    state.rerenderProgressDrawer = renderProgressBody;
     renderProgressBody();
   }
 
@@ -1741,8 +2007,11 @@
       if (notify) {
         showToast(
           state.loggedIn
-            ? `🔄 已同步最新衣柜：共 ${state.ownedIds.size} 件`
-            : '⚠️ 当前未登录，请先登录网站账号'
+            ? t(
+                `🔄 已同步最新衣柜：共 ${state.ownedIds.size} 件`,
+                `🔄 Wardrobe synced: ${state.ownedIds.size} items`
+              )
+            : t('⚠️ 当前未登录，请先登录网站账号', '⚠️ Not signed in')
         );
       }
       refreshOpenModalPanel();
@@ -1765,10 +2034,14 @@
         renderToolbar();
       }
 
+      // Detect live language-flag switch on the website!
+      if (I18n.getSiteLang() !== state.currentLang) {
+        handleLanguageChanged();
+      }
+
       for (const m of mutations) {
         if (m.addedNodes.length === 0) continue;
 
-        // Check if detail modal opened
         const getwayBox = document.querySelector('[role="dialog"] .getway-box');
         if (getwayBox && !getwayBox.querySelector('.filh-modal-panel')) {
           const did = extractDressIdFromElement(getwayBox);
@@ -1783,7 +2056,6 @@
           }
         }
 
-        // If on `/` and user already triggered candidate annotation, auto-annotate newly lazy-loaded items on scroll
         if (
           (location.pathname === '/' || location.pathname === '') &&
           document.querySelector('.filh-cand-delta')
@@ -1796,22 +2068,28 @@
 
     mo.observe(document.body, { childList: true, subtree: true });
 
-    // Also detect SPA tab switch via popstate & clear stale explore summary on category switch
     window.addEventListener('popstate', () => {
       state.currentPath = location.pathname;
       state.lastScanSummary = '';
       renderToolbar();
     });
 
+    // Also catch country-flag language switch clicks immediately
     document.addEventListener('click', (e) => {
       if (e.target && e.target.closest && e.target.closest('.explore-outfits .outfit-tabs .tab')) {
         state.lastScanSummary = '';
         renderToolbar();
       }
+      setTimeout(() => {
+        if (I18n.getSiteLang() !== state.currentLang) {
+          handleLanguageChanged();
+        }
+      }, 60);
     });
   }
 
   async function init() {
+    state.currentLang = I18n.getSiteLang();
     renderToolbar();
     try {
       state.siteData = await Parser.loadSiteData();
@@ -1822,7 +2100,7 @@
       startObservers();
     } catch (err) {
       state.loading = false;
-      state.error = err.message || '初始化失败';
+      state.error = err.message || t('初始化失败', 'Initialization failed');
       renderToolbar();
       console.error('[FiL Helper] Init error:', err);
     }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "怦然助手 — FiL 配装助手（非官方）",
+  "name": "FiL Wardrobe Helper — 怦然助手 (Unofficial)",
   "version": "1.0.0",
-  "description": "outfit.flippedinlove.app 非官方本地辅助：精确 Top-6 全局 13 部位算分、时装周与约会涨分对比、约会三星进度管理。",
+  "description": "Unofficial local optimizer for outfit.flippedinlove.app: Top-6 13-slot scoring, Fashion Week & Dating upgrade checks, 3-star progress tracker.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -13,6 +13,7 @@
       "matches": ["https://outfit.flippedinlove.app/*"],
       "css": ["src/styles.css"],
       "js": [
+        "src/i18n.js",
         "src/parser.js",
         "src/optimizer.js",
         "src/api.js",

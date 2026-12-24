@@ -452,7 +452,14 @@
     _dataPromise = (async () => {
       const { dressScoreUrl, indexPageUrl } = await discoverChunks();
       if (!dressScoreUrl) {
-        throw new Error('无法找到 dress_score 数据文件，请刷新页面后重试');
+        throw new Error(
+          FIL.I18n
+            ? FIL.I18n.t(
+                '无法找到 dress_score 数据文件，请刷新页面后重试',
+                'Could not locate dress_score data bundle. Please refresh the page.'
+              )
+            : 'Could not locate dress_score data bundle.'
+        );
       }
 
       const mod = await import(dressScoreUrl);
@@ -479,7 +486,11 @@
       }
 
       if (!scoreList || !metaDict || !dicts) {
-        throw new Error('dress_score 模块结构解析失败');
+        throw new Error(
+          FIL.I18n
+            ? FIL.I18n.t('dress_score 模块结构解析失败', 'Failed to parse dress_score module structure.')
+            : 'Failed to parse dress_score module structure.'
+        );
       }
 
       // Build fast lookup maps
@@ -524,7 +535,7 @@
       const l = localStorage.getItem('fil_language');
       if (l === 'cn' || l === 'tw' || l === 'en' || l === 'vn') return l;
     } catch (_) {}
-    return 'cn';
+    return 'en';
   }
 
   function localize(obj, fallback = '') {
