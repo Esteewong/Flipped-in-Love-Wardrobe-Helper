@@ -291,6 +291,79 @@
   }
 
   /**
+   * Finds the top-level JS object literal `= { ... }` containing a distinctive needle regex.
+   * Respects string literals and nested braces/brackets.
+   */
+  function extractObjectLiteralContaining(jsText, needleRegex) {
+    const m = needleRegex.exec(jsText);
+    if (!m) return null;
+    const hitIdx = m.index;
+
+    function findMatchingClose(openIdx) {
+      let depth = 0;
+      let inStr = null;
+      for (let j = openIdx; j < jsText.length; j++) {
+        const ch = jsText[j];
+        if (inStr) {
+          if (ch === '\\') {
+            j++;
+          } else if (ch === inStr) {
+            inStr = null;
+          }
+        } else {
+          if (ch === '"' || ch === "'") {
+            inStr = ch;
+          } else if (ch === '{') {
+            depth++;
+          } else if (ch === '}') {
+            depth--;
+            if (depth === 0) return j;
+          }
+        }
+      }
+      return -1;
+    }
+
+    let searchEnd = hitIdx;
+    for (let tries = 0; tries < 200; tries++) {
+      const idx = jsText.lastIndexOf('{', searchEnd);
+      if (idx < 0) break;
+
+      let p = idx - 1;
+      while (p >= 0 && (jsText[p] === ' ' || jsText[p] === '\n' || jsText[p] === '\r' || jsText[p] === '\t')) {
+        p--;
+      }
+      if (p >= 0 && jsText[p] === '=') {
+        const closeIdx = findMatchingClose(idx);
+        if (closeIdx > hitIdx) {
+          return jsText.slice(idx, closeIdx + 1);
+        }
+      }
+      searchEnd = idx - 1;
+    }
+    return null;
+  }
+
+  /**
+   * Parse dress_score-*.js purely as static data (no dynamic module loading).
+   */
+  function parseDressScoreSource(jsText) {
+    const scoreLiteral = extractArrayLiteralContaining(jsText, /styleOrder\s*:\s*\[/);
+    const dictsLiteral =
+      extractObjectLiteralContaining(jsText, /styles\s*:\s*\{[\s\S]{0,600}simple/i) ||
+      extractObjectLiteralContaining(jsText, /styles\s*:\s*\{[\s\S]{0,800}labels\s*:\s*\{/);
+    const metaLiteral =
+      extractObjectLiteralContaining(jsText, /"?\d{6}"?\s*:\s*\{\s*dressid\s*:/) ||
+      extractObjectLiteralContaining(jsText, /"?61e4"?\s*:\s*\{\s*dressid\s*:/);
+
+    const scoreList = scoreLiteral ? parseJsLiteral(scoreLiteral) : null;
+    const dicts = dictsLiteral ? parseJsLiteral(dictsLiteral) : null;
+    const metaDict = metaLiteral ? parseJsLiteral(metaLiteral) : null;
+
+    return { scoreList, metaDict, dicts };
+  }
+
+  /**
    * Parse Fashion Show & Partner Dating stages from index.svelte-*.js source text.
    */
   function parseStagesFromIndexSource(jsText) {
@@ -463,38 +536,22 @@
         );
       }
 
-      const mod = await import(dressScoreUrl);
-      const values = Object.values(mod);
+      // Fetch & parse dress_score-*.js purely as static data (100% AMO-compliant)
+      const dressJsText = await fetch(dressScoreUrl).then((r) => {
+        if (!r.ok) throw new Error(`Failed to fetch dress_score (HTTP ${r.status})`);
+        return r.text();
+      });
+      const { scoreList, metaDict, dicts } = parseDressScoreSource(dressJsText);
 
-      // Duck-type exports so even if export names change on rebuild, this still works
-      let scoreList = null;
-      let metaDict = null;
-      let dicts = null;
-
-      for (const v of values) {
-        if (Array.isArray(v) && v.length > 50 && v[0] && v[0].dressid && v[0].styleOrder) {
-          scoreList = v;
-        } else if (v && typeof v === 'object' && !Array.isArray(v)) {
-          if (v.styles && v.labels) {
-            dicts = v;
-          } else {
-            const sample = Object.values(v)[0];
-            if (sample && sample.dressid && sample.name && sample.type) {
-              metaDict = v;
-            }
-          }
-        }
-      }
-
-      if (!scoreList || !metaDict || !dicts) {
+      if (!Array.isArray(scoreList) || !metaDict || !dicts || !dicts.styles || !dicts.labels) {
         throw new Error(
           FIL.I18n
             ? FIL.I18n.t(
-                'dress_score 模块结构解析失败',
-                'Failed to parse dress_score module structure.',
-                'Không thể đọc cấu trúc dữ liệu dress_score.'
+                'dress_score 数据解析失败',
+                'Failed to parse dress_score data.',
+                'Không thể đọc dữ liệu dress_score.'
               )
-            : 'Failed to parse dress_score module structure.'
+            : 'Failed to parse dress_score data.'
         );
       }
 
@@ -553,6 +610,8 @@
   FIL.Parser = {
     parseJsLiteral,
     extractArrayLiteralContaining,
+    extractObjectLiteralContaining,
+    parseDressScoreSource,
     parseStagesFromIndexSource,
     loadSiteData,
     getLang,
