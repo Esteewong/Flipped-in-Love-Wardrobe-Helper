@@ -1084,7 +1084,9 @@
 
     const toggleBtn = panel.querySelector('[data-action="modal-wardrobe-toggle"]');
     if (toggleBtn) {
-      toggleBtn.onclick = async () => {
+      toggleBtn.onclick = async (e) => {
+        e.stopPropagation();
+        e.preventDefault();
         await handleWardrobeToggle(dressid, toggleBtn);
       };
     }
@@ -1127,8 +1129,15 @@
       const res = await Api.mutateWardrobe(action, dressid, state.settings);
       state.ownedIds = res.ownedIds;
       state.evaluator.setWardrobe(state.ownedIds);
+      const nowOwned = state.ownedIds.has(Number(dressid));
       showToast(
-        action === 'add'
+        res.alreadySynced
+          ? t(
+              `🔄 已自动同步最新衣柜状态（共 ${state.ownedIds.size} 件）`,
+              `🔄 Synced latest wardrobe state (${state.ownedIds.size} items)`,
+              `🔄 Đã đồng bộ tủ đồ mới nhất (${state.ownedIds.size} món)`
+            )
+          : nowOwned
           ? t(
               `✅ 已将${quoteItem(dressid)}加入衣柜（共 ${state.ownedIds.size} 件）`,
               `✅ Added ${quoteItem(dressid)} (${state.ownedIds.size} items)`,
@@ -1144,7 +1153,7 @@
 
       document.querySelectorAll('.selected-outfit .outfit-item').forEach((card) => {
         if (extractDressIdFromElement(card) === Number(dressid)) {
-          card.classList.toggle('owned', action === 'add');
+          card.classList.toggle('owned', nowOwned);
         }
       });
 

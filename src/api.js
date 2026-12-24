@@ -207,21 +207,62 @@
     _writeInFlight = true;
     try {
       const endpoint = action === 'add' ? '/outfit/wardrobe/add' : '/outfit/wardrobe/remove';
+      const numericId = Number(outfitId);
+      if (!Number.isFinite(numericId) || numericId <= 0) {
+        throw new Error(
+          _t(
+            `无法识别服饰 ID (${outfitId})`,
+            `Invalid outfit ID (${outfitId})`,
+            `ID trang phục không hợp lệ (${outfitId})`
+          )
+        );
+      }
       const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${jwt}`
         },
-        body: JSON.stringify({ outfitId: Number(outfitId) })
+        body: JSON.stringify({ outfitId: numericId })
       });
       _lastWriteTs = Date.now();
       if (!res.ok) {
-        throw new Error(_t(`保存失败 (HTTP ${res.status})`, `Save failed (HTTP ${res.status})`, `Lưu thất bại (HTTP ${res.status})`));
+        let detail = '';
+        try {
+          const errText = await res.text();
+          try {
+            const errJson = JSON.parse(errText);
+            detail = errJson.message || errJson.error || errJson.detail || errText;
+          } catch (_) {
+            detail = errText;
+          }
+        } catch (_) {}
+        const cleanDetail = String(detail || '').trim().slice(0, 140);
+        // If server reports item already added / not in wardrobe (e.g. stale multi-tab state), auto-resync!
+        if (res.status === 400 && /already|exist|duplicate|not found|not in/i.test(cleanDetail)) {
+          const synced = await fetchWardrobe();
+          if (synced && synced.loggedIn) {
+            return { ownedIds: synced.ownedIds, raw: synced.raw, alreadySynced: true };
+          }
+        }
+        throw new Error(
+          _t(
+            `保存失败 (HTTP ${res.status}${cleanDetail ? `: ${cleanDetail}` : ''})`,
+            `Save failed (HTTP ${res.status}${cleanDetail ? `: ${cleanDetail}` : ''})`,
+            `Lưu thất bại (HTTP ${res.status}${cleanDetail ? `: ${cleanDetail}` : ''})`
+          )
+        );
       }
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (data && Array.isArray(data.wardrobe)) {
+        return {
+          ownedIds: flattenWardrobe(data.wardrobe),
+          raw: data
+        };
+      }
+      const synced = await fetchWardrobe();
       return {
-        ownedIds: flattenWardrobe(data.wardrobe),
+        ownedIds: synced && synced.loggedIn ? synced.ownedIds : new Set(),
         raw: data
       };
     } finally {
