@@ -313,6 +313,10 @@
             ? `<div class="filh-scan-summary">${escapeHtml(state.lastScanSummary)}</div>`
             : ''
         }
+
+        <a class="filh-support-link" href="https://buymeacoffee.com/console.log.itsestee" target="_blank" rel="noopener noreferrer" title="觉得好用可以请作者喝杯咖啡，感谢支持！">
+          ☕ 觉得好用？请作者喝杯咖啡
+        </a>
       </div>
     `;
 
