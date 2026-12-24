@@ -1520,9 +1520,9 @@
       drawer.innerHTML = `
         <div class="filh-drawer-header">
           <h3>⚡ ${t(
-            '13 部位全局最优搭配（精确 Top-6 算分）',
-            'Optimal 13-Slot Outfit (Exact Top-6 Solver)',
-            'Bộ 13 món tối ưu nhất (Tính chuẩn Top-6)'
+            '13 部位全局最优搭配',
+            'Optimal 13-Slot Outfit',
+            'Bộ 13 món tối ưu nhất'
           )}</h3>
           <button class="filh-drawer-close" data-action="close">×</button>
         </div>
