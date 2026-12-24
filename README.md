@@ -1,33 +1,63 @@
-# FiL 衣柜配装助手 (Chrome 扩展)
+# ✨ 怦然助手 — FiL Wardrobe Helper (Unofficial)
 
-专为 [https://outfit.flippedinlove.app/](https://outfit.flippedinlove.app/) 打造的本地 Chrome 插件，用网站完全一致的 **全局 Top-6 风格截断算法**，一键解决「同分单品搭出来综合分不同」「连身装 vs 上下装难对比」「时装周（纯风格）与约会（风格+标签）要分开查」「买完衣服入库繁琐」的问题。
+专为 [outfit.flippedinlove.app](https://outfit.flippedinlove.app/) 打造的 100% 本地配装优化助手（非官方），支持 **简体中文 / 繁體中文 / English / Tiếng Việt**（自动跟随网站右上角国旗语言切换）。
 
-## 核心功能
+A 100% local, privacy-friendly outfit optimizer for [outfit.flippedinlove.app](https://outfit.flippedinlove.app/) (Unofficial), with automatic **CN / TW / EN / VN** localization synced to the website's language flag.
 
-1. **图鉴页（`/explore`）一键扫页**
-   * 点击右下角悬浮条的 **「🔍 扫描本页涨分」**，零额外请求在本地算完本页所有未拥有服饰，自动贴上角标：
-     * **双涨 / 时装周 +XXX / 约会 +XXX**：买入并装进完整 13 部位后可打破你当前衣柜最高分。
-     * **已有平替**：全部 64 个时装周主题、带标签约会关卡及自身主风格+标签均无分数提升，可直接省钱。
-2. **服饰详情弹窗自动「买前决策面板」**
-   * 点开任意一件衣服，自动展示：
-     * **🏆 时装周（64 个官方主题 · 纯风格）**：列出所有能涨分的主题、精确涨分值，以及替换了你原有哪件衣服（含连身装↔上下装切换及 Top-6 联动调整说明）。
-     * **💕 约会 / 标签（风格 + 标签）**：展示该服饰自身前 2 主风格 + 自带标签的 **13 部位总分对比**、**连身装 vs 上下装专项对比**，以及游戏内所有已收录带标签约会关卡的涨分明细（可跨过 3★ 线的关卡会特别标出）。
-3. **快捷入库 + 只读安全模式开关**
-   * 卡片右上角和详情弹窗底部均提供 **「➕ 加入我的衣柜 / ✅ 移出」**（仅手动点击触发、带温和请求间隔，等同于在 `My Wardrobe` 手点）。
-   * 随时可勾选右下角 **「🔒 只读安全模式」**，开启后彻底禁用一切修改衣柜请求，100% 纯本地只读算分。
-4. **配装页（`/`）13 部位全局最优算分 & 候选差值标注**
-   * 点击 **「⚡ 算最优搭配」**：直接算出当前条件（或任意切换 64 个时装周 / 带标签约会关卡）的 **13 部位严格全局最高分**，并对比「穿连身装整套」vs「穿上下装整套」总分。
-   * 点击 **「📊 标候选差值」**：直接给下方候选列表里的服饰标出装进最优整套后的真实总分差（`整套 +XX` / `整套持平` / `整套 -XX`），再也不用一件件点同分饰品试组合了。
+---
 
-## Chrome 安装步骤（约 30 秒）
+## 🌟 核心功能 / Key Features
 
-1. 在 Chrome 地址栏输入 `chrome://extensions/` 并回车。
-2. 打开页面右上角的 **「开发者模式」** 开关。
-3. 点击左上角 **「加载已解压的扩展程序」**。
-4. 选择本文件夹：
-   `/Users/esteewong/.gemini/antigravity/scratch/fil-wardrobe-helper`
-5. 打开并登录 [https://outfit.flippedinlove.app/](https://outfit.flippedinlove.app/)，页面右下角就会出现 **「✨ FiL 衣柜助手」** 悬浮面板！
+1. **🔍 图鉴页一键扫页（Explore Upgrade Badges）**
+   - 零额外服务器请求，在本地一键算完本页所有未拥有服饰，自动贴上 **`双涨` / `时装周` / `约会` / `加分` / `已有平替`** 角标，买前一眼决策。
+   - Zero extra server requests — batch-scans all unowned items locally and badges them with **Both+ / FW+ / Date+ / Tag+ / Skip** before you buy.
 
-## 隐私与安全说明
-* 本扩展仅匹配 `https://outfit.flippedinlove.app/*`，不会访问其他任何网页，不接触《怦然星动》游戏客户端或游戏官方服务器。
-* 所有服装算分与对比全部在本地电脑完成，零额外后端请求。
+2. **👗 服饰详情买前决策面板（Pre-Purchase Decision Panel）**
+   - 点开任意服饰自动对比 **64 个官方时装周主题**、**约会关卡（带 1★–3★ 评星）** 以及 **自身主风格 + 标签** 的完整 13 部位总分差（含连身装 vs 上下装切换与 Top-6 联动说明）。
+   - Click any item to view exact 13-slot global score upgrades across all **64 Fashion Show themes**, **Dating stages (with 1★–3★ ratings)**, and **Dress vs Top+Bottom** comparisons.
+
+3. **⭐ 约会三星进度管理（3-Star Stage Progress Tracker）**
+   - 可一键按当前衣柜自动标记已达 3★ 的约会关卡，开启 **「约会仅聚焦未三星关卡」** 后只看还没拿满 3★ 的关卡，支持 JSON 进度导入导出。
+   - Track cleared 3★ dating stages, focus recommendations only on stages under 3★, and export/import progress as JSON.
+
+4. **⚡ 13 部位全局最优搭配 & 候选差值（13-Slot Optimal Outfit Solver）**
+   - 按任意时装周主题或男主约会关卡一键算出你的衣柜 13 部位严格全局最高分搭配，并在配装页直接标出候选单品的真实整套分差。
+   - Computes the exact 13-slot global maximum outfit for any Fashion Show theme or Partner Dating stage, plus real full-outfit deltas on Tag Explorer candidates.
+
+5. **🔒 快捷入库 + 只读安全模式（Quick Wardrobe Sync & Read-Only Mode）**
+   - 支持手动点击快捷加入/移出衣柜；也可随时开启 **「🔒 只读安全模式」**，彻底禁用一切写入请求。
+   - Optional manual one-click add/remove to wardrobe, or toggle **Read-Only Mode** ON for 100% read-only scoring.
+
+---
+
+## 📦 安装方式 / Installation
+
+### 🦊 Firefox（电脑版 + 安卓手机版 / Desktop & Android）
+- 即将上架 Firefox Add-ons 官方商店（审核中）。
+- Coming soon to Mozilla Firefox Add-ons (submission in progress).
+
+### 🌐 Chrome / Edge（电脑版 / Desktop）
+- 即将上架 Chrome Web Store（审核中）；也可从本仓库克隆源码后在 `chrome://extensions/` 开启「开发者模式」→「加载已解压的扩展程序」选择仓库根目录加载。
+- Coming soon to Chrome Web Store; developers can also clone this repo and load it unpacked via `chrome://extensions/`.
+
+### 📱 iPhone / iPad（Safari）& 通用油猴脚本（Userscript）
+1. 在 App Store 安装免费应用 **Stay**（或 **Userscripts**），并在 `设置 → Safari 浏览器 → 扩展` 中启用。
+2. 打开本仓库右侧 **[Releases](../../releases)** 页面，点击附件 **`fil-wardrobe-helper.user.js`** 并导入到 Stay。
+3. 使用 Safari 访问 [outfit.flippedinlove.app](https://outfit.flippedinlove.app/) 即可使用！
+*(电脑端与安卓端已安装 Tampermonkey / Violentmonkey 的用户，同样可直接安装 `fil-wardrobe-helper.user.js`。)*
+
+1. Install the free **Stay** (or **Userscripts**) app from the App Store and enable it in `Settings → Safari → Extensions`.
+2. Open the **[Releases](../../releases)** page, tap **`fil-wardrobe-helper.user.js`**, and import it into Stay.
+3. Visit [outfit.flippedinlove.app](https://outfit.flippedinlove.app/) in Safari!
+
+---
+
+## 🔒 隐私与免责声明 / Privacy & Disclaimer
+
+- 详见 [PRIVACY.md](./PRIVACY.md)：本工具仅运行于 `https://outfit.flippedinlove.app/*`，**零数据收集、零统计追踪、零第三方服务器**。
+- See [PRIVACY.md](./PRIVACY.md): Runs strictly on `https://outfit.flippedinlove.app/*` with **zero data collection, zero telemetry, and zero third-party servers**.
+- *非官方玩家自制工具，与《怦然星动》官方及 outfit.flippedinlove.app 无任何隶属关系。Unofficial fan-made tool, not affiliated with Flipped in Love or outfit.flippedinlove.app.*
+
+---
+
+☕ 觉得好用？请作者喝杯咖啡 / Enjoying this free helper? [Buy Me a Coffee](https://buymeacoffee.com/console.log.itsestee)
