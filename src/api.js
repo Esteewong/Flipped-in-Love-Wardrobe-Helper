@@ -22,11 +22,13 @@
   };
 
   function loadSettings() {
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 640;
+    const base = Object.assign({}, DEFAULT_SETTINGS, isMobileViewport ? { collapsed: true } : {});
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
+      if (raw) return Object.assign({}, base, JSON.parse(raw));
     } catch (_) {}
-    return Object.assign({}, DEFAULT_SETTINGS);
+    return base;
   }
 
   function saveSettings(settings) {

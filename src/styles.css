@@ -810,3 +810,49 @@
   border-color: #6d4aff;
   color: #fff;
 }
+
+/* Mobile / Narrow Screen Responsive Polish (iPhone Safari Userscript & Firefox Android) */
+@media (max-width: 640px) {
+  .filh-toolbar {
+    right: 8px;
+    bottom: 68px;
+    width: min(300px, calc(100vw - 16px));
+    max-height: 72vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .filh-toolbar.filh-collapsed {
+    width: auto;
+    max-height: none;
+  }
+
+  .filh-toolbar-header {
+    padding: 10px 12px;
+  }
+
+  .filh-btn {
+    padding: 8px 10px;
+    font-size: 12.5px;
+  }
+
+  .filh-drawer,
+  .filh-modal-card {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    max-height: 86vh !important;
+    border-radius: 14px !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .filh-stage-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .filh-stage-score {
+    text-align: left;
+    padding-left: 23px;
+  }
+}

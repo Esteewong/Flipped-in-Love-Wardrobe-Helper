@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "FiL Wardrobe Helper — 怦然助手 (Unofficial)",
+  "version": "1.0.0",
+  "description": "Unofficial local optimizer for outfit.flippedinlove.app: Top-6 13-slot scoring, Fashion Week & Dating upgrade checks, 3-star progress tracker.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "fil-wardrobe-helper@console-log-itsestee.github.io",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "128.0"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://outfit.flippedinlove.app/*"],
+      "css": ["src/styles.css"],
+      "js": [
+        "src/i18n.js",
+        "src/parser.js",
+        "src/optimizer.js",
+        "src/api.js",
+        "src/ui.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}
