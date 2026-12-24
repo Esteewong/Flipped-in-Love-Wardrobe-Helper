@@ -73,7 +73,7 @@
     );
   }
 
-  const _t = (zh, en) => (FIL.I18n ? FIL.I18n.t(zh, en) : en);
+  const _t = (zh, en, vn) => (FIL.I18n ? FIL.I18n.t(zh, en, vn) : en);
 
   function parseProgressImportJson(text) {
     const parsed = JSON.parse(text);
@@ -83,7 +83,13 @@
       ? parsed.clearedIds
       : null;
     if (!ids) {
-      throw new Error(_t('文件格式不正确：找不到 clearedIds 列表', 'Invalid JSON format: clearedIds list not found'));
+      throw new Error(
+        _t(
+          '文件格式不正确：找不到 clearedIds 列表',
+          'Invalid JSON format: clearedIds list not found',
+          'Định dạng JSON không hợp lệ: không tìm thấy danh sách clearedIds'
+        )
+      );
     }
     return {
       clearedIds: new Set(ids.map(Number).filter((n) => !Number.isNaN(n))),
@@ -133,10 +139,20 @@
         return {
           loggedIn: false,
           ownedIds: new Set(),
-          error: _t('登录已过期，请重新登录网站账号', 'Session expired. Please sign in again.')
+          error: _t(
+            '登录已过期，请重新登录网站账号',
+            'Session expired. Please sign in again.',
+            'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+          )
         };
       }
-      throw new Error(_t(`拉取衣柜失败 (HTTP ${res.status})`, `Failed to load wardrobe (HTTP ${res.status})`));
+      throw new Error(
+        _t(
+          `拉取衣柜失败 (HTTP ${res.status})`,
+          `Failed to load wardrobe (HTTP ${res.status})`,
+          `Không thể tải tủ quần áo (HTTP ${res.status})`
+        )
+      );
     }
     const data = await res.json();
     return {
@@ -154,16 +170,29 @@
       throw new Error(
         _t(
           '当前处于「只读安全模式」，如需修改衣柜请先关闭只读开关',
-          'Read-Only Mode is ON. Disable it to add/remove wardrobe items.'
+          'Read-Only Mode is ON. Disable it to add/remove wardrobe items.',
+          'Chế độ Chỉ đọc đang bật. Hãy tắt để thêm/xóa trang phục.'
         )
       );
     }
     const jwt = getJwt();
     if (!jwt) {
-      throw new Error(_t('请先登录网站账号后再操作衣柜', 'Please sign in first to update your wardrobe.'));
+      throw new Error(
+        _t(
+          '请先登录网站账号后再操作衣柜',
+          'Please sign in first to update your wardrobe.',
+          'Vui lòng đăng nhập trước để cập nhật tủ quần áo.'
+        )
+      );
     }
     if (_writeInFlight) {
-      throw new Error(_t('上一条操作正在保存中，请稍等片刻', 'Previous update is still saving, please wait.'));
+      throw new Error(
+        _t(
+          '上一条操作正在保存中，请稍等片刻',
+          'Previous update is still saving, please wait.',
+          'Thao tác trước đang lưu, vui lòng đợi một chút.'
+        )
+      );
     }
 
     // Gentle 400ms minimum spacing between writes (matches human click speed)
@@ -186,7 +215,7 @@
       });
       _lastWriteTs = Date.now();
       if (!res.ok) {
-        throw new Error(_t(`保存失败 (HTTP ${res.status})`, `Save failed (HTTP ${res.status})`));
+        throw new Error(_t(`保存失败 (HTTP ${res.status})`, `Save failed (HTTP ${res.status})`, `Lưu thất bại (HTTP ${res.status})`));
       }
       const data = await res.json();
       return {

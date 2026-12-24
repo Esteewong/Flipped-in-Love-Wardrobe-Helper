@@ -9,10 +9,10 @@
   const FIL = (global.__FIL_HELPER__ = global.__FIL_HELPER__ || {});
 
   const PARTNER_MAP = {
-    400001: { en: 'Eric', cn: '关存', tw: '關存', vn: 'Eric' },
-    400002: { en: 'Asher', cn: '顾星尘', tw: '顧星塵', vn: 'Asher' },
-    400003: { en: 'Yan', cn: '言一驰', tw: '言一馳', vn: 'Yan' },
-    400004: { en: 'Ethan', cn: '夏木', tw: '夏木', vn: 'Ethan' }
+    400001: { en: 'Eric', cn: '关存', tw: '關存', vn: 'Quan Tồn' },
+    400002: { en: 'Asher', cn: '顾星尘', tw: '顧星塵', vn: 'Cố Tinh Trần' },
+    400003: { en: 'Yan', cn: '言一驰', tw: '言一馳', vn: 'Ngôn Nhất Trì' },
+    400004: { en: 'Ethan', cn: '夏木', tw: '夏木', vn: 'Hạ Mộc' }
   };
 
   /**
@@ -456,7 +456,8 @@
           FIL.I18n
             ? FIL.I18n.t(
                 '无法找到 dress_score 数据文件，请刷新页面后重试',
-                'Could not locate dress_score data bundle. Please refresh the page.'
+                'Could not locate dress_score data bundle. Please refresh the page.',
+                'Không tìm thấy dữ liệu trang phục (dress_score). Vui lòng tải lại trang.'
               )
             : 'Could not locate dress_score data bundle.'
         );
@@ -488,7 +489,11 @@
       if (!scoreList || !metaDict || !dicts) {
         throw new Error(
           FIL.I18n
-            ? FIL.I18n.t('dress_score 模块结构解析失败', 'Failed to parse dress_score module structure.')
+            ? FIL.I18n.t(
+                'dress_score 模块结构解析失败',
+                'Failed to parse dress_score module structure.',
+                'Không thể đọc cấu trúc dữ liệu dress_score.'
+              )
             : 'Failed to parse dress_score module structure.'
         );
       }
