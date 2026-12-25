@@ -37,42 +37,69 @@
     } catch (_) {}
   }
 
-  function loadClearedStages() {
+  function loadStageProgressOverrides() {
     try {
       const raw = localStorage.getItem(CLEARED_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        if (parsed && !Array.isArray(parsed) && Number(parsed.version) >= 2) {
+          const manualCleared = Array.isArray(parsed.manualClearedIds) ? parsed.manualClearedIds : [];
+          const manualUncleared = Array.isArray(parsed.manualUnclearedIds) ? parsed.manualUnclearedIds : [];
+          return {
+            manualClearedIds: new Set(manualCleared.map(Number).filter((n) => !Number.isNaN(n))),
+            manualUnclearedIds: new Set(manualUncleared.map(Number).filter((n) => !Number.isNaN(n)))
+          };
+        }
         const ids = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.clearedIds) ? parsed.clearedIds : [];
-        return new Set(ids.map(Number).filter((n) => !Number.isNaN(n)));
+        return {
+          manualClearedIds: new Set(ids.map(Number).filter((n) => !Number.isNaN(n))),
+          manualUnclearedIds: new Set()
+        };
       }
     } catch (_) {}
-    return new Set();
+    return {
+      manualClearedIds: new Set(),
+      manualUnclearedIds: new Set()
+    };
   }
 
-  function saveClearedStages(clearedSet) {
+  function saveStageProgressOverrides(manualClearedSet, manualUnclearedSet, effectiveClearedSet) {
     try {
+      const toSorted = (s) => Array.from(s || []).map(Number).sort((a, b) => a - b);
       const payload = {
-        version: 1,
+        version: 2,
         updatedAt: new Date().toISOString(),
-        clearedIds: Array.from(clearedSet).map(Number).sort((a, b) => a - b)
+        manualClearedIds: toSorted(manualClearedSet),
+        manualUnclearedIds: toSorted(manualUnclearedSet),
+        clearedIds: toSorted(effectiveClearedSet)
       };
       localStorage.setItem(CLEARED_KEY, JSON.stringify(payload));
     } catch (_) {}
   }
 
-  function buildProgressExportJson(clearedSet, settings) {
-    return JSON.stringify(
-      {
-        app: 'FiL-Pengran-Helper',
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        focusUncleared: !!(settings && settings.focusUncleared),
-        clearedCount: clearedSet.size,
-        clearedIds: Array.from(clearedSet).map(Number).sort((a, b) => a - b)
-      },
-      null,
-      2
-    );
+  function loadClearedStages() {
+    return loadStageProgressOverrides().manualClearedIds;
+  }
+
+  function saveClearedStages(clearedSet) {
+    saveStageProgressOverrides(clearedSet, new Set(), clearedSet);
+  }
+
+  function buildProgressExportJson(clearedSet, settings, manualClearedSet, manualUnclearedSet) {
+    const toSorted = (s) => Array.from(s || []).map(Number).sort((a, b) => a - b);
+    const payload = {
+      app: 'FiL-Pengran-Helper',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      focusUncleared: !!(settings && settings.focusUncleared),
+      clearedCount: clearedSet.size,
+      clearedIds: toSorted(clearedSet)
+    };
+    if (manualClearedSet && manualUnclearedSet) {
+      payload.manualClearedIds = toSorted(manualClearedSet);
+      payload.manualUnclearedIds = toSorted(manualUnclearedSet);
+    }
+    return JSON.stringify(payload, null, 2);
   }
 
   const _t = (zh, en, vn) => (FIL.I18n ? FIL.I18n.t(zh, en, vn) : en);
@@ -93,8 +120,19 @@
         )
       );
     }
+    const hasOverrides =
+      parsed &&
+      !Array.isArray(parsed) &&
+      Array.isArray(parsed.manualClearedIds) &&
+      Array.isArray(parsed.manualUnclearedIds);
     return {
       clearedIds: new Set(ids.map(Number).filter((n) => !Number.isNaN(n))),
+      manualClearedIds: hasOverrides
+        ? new Set(parsed.manualClearedIds.map(Number).filter((n) => !Number.isNaN(n)))
+        : null,
+      manualUnclearedIds: hasOverrides
+        ? new Set(parsed.manualUnclearedIds.map(Number).filter((n) => !Number.isNaN(n)))
+        : null,
       focusUncleared:
         parsed && typeof parsed.focusUncleared === 'boolean' ? parsed.focusUncleared : null
     };
@@ -273,6 +311,8 @@
   FIL.Api = {
     loadSettings,
     saveSettings,
+    loadStageProgressOverrides,
+    saveStageProgressOverrides,
     loadClearedStages,
     saveClearedStages,
     buildProgressExportJson,

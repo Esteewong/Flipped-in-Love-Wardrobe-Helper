@@ -1,6 +1,6 @@
 # Privacy Policy — FiL Wardrobe Helper (怦然助手)
 
-**Last updated:** December 24, 2026
+**Last updated:** December 25, 2026
 
 FiL Wardrobe Helper (怦然助手) is an unofficial, free, community-made browser extension for `https://outfit.flippedinlove.app/`.
 
@@ -21,4 +21,4 @@ All features operate entirely inside your own browser on `https://outfit.flipped
 This is an independent, unofficial fan-made utility and is not affiliated with, endorsed by, or officially connected to More2Game Ltd. or the creators of *Flipped in Love* or `outfit.flippedinlove.app`.
 
 ## 5. Contact
-If you have any questions or privacy concerns, please contact the developer via the support email listed on the Chrome Web Store page or the project's GitHub repository.
+If you have any questions or privacy concerns, please contact the developer via the support email listed on the Chrome Web Store / Microsoft Edge Add-ons page or the project's GitHub repository.

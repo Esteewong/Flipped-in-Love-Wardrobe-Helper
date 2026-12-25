@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "FiL Wardrobe Helper — 怦然助手 (Unofficial)",
-  "version": "1.0.0",
-  "description": "Unofficial local optimizer for outfit.flippedinlove.app: Top-6 13-slot scoring, Fashion Week & Dating upgrade checks, 3-star progress tracker.",
+  "version": "1.0.1",
+  "description": "Unofficial local optimizer for outfit.flippedinlove.app: 13-slot scoring, Fashion Week & Dating upgrade checks, 3-star tracker.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

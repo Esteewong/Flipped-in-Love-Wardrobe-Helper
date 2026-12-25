@@ -17,6 +17,8 @@
   const { I18n, Parser, Optimizer, Api } = FIL;
   const t = (zh, en, vn) => I18n.t(zh, en, vn);
 
+  const initialOverrides = Api.loadStageProgressOverrides();
+
   let state = {
     ready: false,
     loading: true,
@@ -24,7 +26,10 @@
     siteData: null,
     loggedIn: false,
     ownedIds: new Set(),
-    clearedIds: Api.loadClearedStages(),
+    autoClearedIds: new Set(),
+    manualClearedIds: initialOverrides.manualClearedIds,
+    manualUnclearedIds: initialOverrides.manualUnclearedIds,
+    clearedIds: new Set(initialOverrides.manualClearedIds),
     evaluator: null,
     settings: Api.loadSettings(),
     lastScanSummary: '',
@@ -34,17 +39,56 @@
     rerenderProgressDrawer: null
   };
 
-  function syncStageProgress() {
-    Api.saveClearedStages(state.clearedIds);
-    Api.saveSettings(state.settings);
+  function recomputeClearedIds() {
+    if (state.evaluator && state.loggedIn && state.ownedIds.size > 0) {
+      state.autoClearedIds = state.evaluator.getAutoClearedIds();
+    } else {
+      state.autoClearedIds = new Set();
+    }
+    const effective = new Set();
+    for (const id of state.autoClearedIds) {
+      if (!state.manualUnclearedIds.has(id)) effective.add(id);
+    }
+    for (const id of state.manualClearedIds) {
+      if (!state.manualUnclearedIds.has(id)) effective.add(id);
+    }
+    state.clearedIds = effective;
     if (state.evaluator) {
       state.evaluator.setStageProgress(state.clearedIds, state.settings.focusUncleared);
     }
+  }
+
+  function setStageCleared(stageId, cleared) {
+    const id = Number(stageId);
+    if (cleared) {
+      state.manualUnclearedIds.delete(id);
+      if (!state.autoClearedIds.has(id)) {
+        state.manualClearedIds.add(id);
+      } else {
+        state.manualClearedIds.delete(id);
+      }
+    } else {
+      state.manualClearedIds.delete(id);
+      if (state.autoClearedIds.has(id)) {
+        state.manualUnclearedIds.add(id);
+      } else {
+        state.manualUnclearedIds.delete(id);
+      }
+    }
+  }
+
+  function syncStageProgress() {
+    recomputeClearedIds();
+    Api.saveStageProgressOverrides(state.manualClearedIds, state.manualUnclearedIds, state.clearedIds);
+    Api.saveSettings(state.settings);
     renderToolbar();
     if (document.querySelector('.filh-card-badge')) {
       scanExplorePage();
     }
     refreshOpenModalPanel();
+    if (typeof state.rerenderProgressDrawer === 'function') {
+      state.rerenderProgressDrawer();
+    }
   }
 
   function handleLanguageChanged() {
@@ -1129,6 +1173,7 @@
       const res = await Api.mutateWardrobe(action, dressid, state.settings);
       state.ownedIds = res.ownedIds;
       state.evaluator.setWardrobe(state.ownedIds);
+      recomputeClearedIds();
       const nowOwned = state.ownedIds.has(Number(dressid));
       showToast(
         res.alreadySynced
@@ -1161,6 +1206,9 @@
         scanExplorePage();
       }
       refreshOpenModalPanel();
+      if (typeof state.rerenderProgressDrawer === 'function') {
+        state.rerenderProgressDrawer();
+      }
     } catch (err) {
       showToast('❌ ' + (err.message || t('操作失败', 'Update failed', 'Thao tác thất bại')));
       btnEl.textContent = prevText;
@@ -1726,10 +1774,6 @@
 
     const partnerOrder = [400001, 400002, 400003, 400004];
 
-    const progressList = state.evaluator.scanAllDatingProgress();
-    const progressById = new Map();
-    for (const p of progressList) progressById.set(p.stage.id, p);
-
     let activePartner = 400001;
     let filterMode = state.clearedIds.size > 0 ? 'uncleared' : 'all';
 
@@ -1761,7 +1805,22 @@
       try {
         const text = await file.text();
         const imported = Api.parseProgressImportJson(text);
-        state.clearedIds = imported.clearedIds;
+        if (imported.manualClearedIds && imported.manualUnclearedIds) {
+          state.manualClearedIds = imported.manualClearedIds;
+          state.manualUnclearedIds = imported.manualUnclearedIds;
+        } else {
+          // Legacy v1 JSON: align overrides relative to current auto-detected 3★ set
+          const nextManualCleared = new Set();
+          const nextManualUncleared = new Set();
+          for (const id of imported.clearedIds) {
+            if (!state.autoClearedIds.has(id)) nextManualCleared.add(id);
+          }
+          for (const id of state.autoClearedIds) {
+            if (!imported.clearedIds.has(id)) nextManualUncleared.add(id);
+          }
+          state.manualClearedIds = nextManualCleared;
+          state.manualUnclearedIds = nextManualUncleared;
+        }
         if (imported.focusUncleared !== null) {
           state.settings.focusUncleared = imported.focusUncleared;
         }
@@ -1773,7 +1832,6 @@
             `📥 Đã nhập tiến độ 3★: ${state.clearedIds.size} ải đã hoàn thành!`
           )
         );
-        renderProgressBody();
       } catch (err) {
         showToast('❌ ' + t('导入失败：', 'Import failed: ', 'Nhập thất bại: ') + (err.message || 'Invalid JSON'));
       } finally {
@@ -1782,7 +1840,12 @@
     };
 
     function triggerExportJson() {
-      const jsonStr = Api.buildProgressExportJson(state.clearedIds, state.settings);
+      const jsonStr = Api.buildProgressExportJson(
+        state.clearedIds,
+        state.settings,
+        state.manualClearedIds,
+        state.manualUnclearedIds
+      );
       const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1810,6 +1873,10 @@
         state.rerenderProgressDrawer = null;
         return;
       }
+      const progressList = state.evaluator.scanAllDatingProgress();
+      const progressById = new Map();
+      for (const p of progressList) progressById.set(p.stage.id, p);
+
       const allStages = state.siteData.datingLevels;
       const totalAll = allStages.length;
       const clearedAll = allStages.filter((dl) => state.clearedIds.has(dl.id)).length;
@@ -1954,11 +2021,11 @@
             <div class="filh-progress-actions">
               <button class="filh-btn filh-btn-primary" data-action="auto-detect-3star" title="${escapeHtml(
                 t(
-                  '用你当前衣柜分数自动勾选所有已达 3★ 线的关卡',
-                  'Automatically mark stages where your wardrobe already reaches 3★',
-                  'Tự động đánh dấu các ải tủ đồ hiện tại đã đủ điểm 3★'
+                  '清除手动勾选差异，按当前衣柜分数重新自动识别所有已达 3★ 线的关卡',
+                  'Reset manual overrides and re-detect all stages where your wardrobe reaches 3★',
+                  'Đặt lại chỉnh sửa thủ công và tự nhận diện lại các ải đủ điểm 3★'
                 )
-              )}">⚡ ${t('按衣柜自动识别 3★', 'Auto-detect 3★', 'Tự nhận diện 3★')}</button>
+              )}">⚡ ${t('按衣柜重置 3★ 识别', 'Reset to Wardrobe 3★', 'Đặt lại theo tủ đồ')}</button>
               <button class="filh-btn filh-btn-secondary" data-action="export-progress">📤 ${t('导出进度', 'Export', 'Xuất file')}</button>
               <button class="filh-btn filh-btn-secondary" data-action="import-progress">📥 ${t('导入进度', 'Import', 'Nhập file')}</button>
             </div>
@@ -2007,29 +2074,19 @@
           );
           return;
         }
-        const nextSet = new Set();
-        let reached3 = 0;
-        let under3 = 0;
-        for (const p of progressList) {
-          if (p.stars === 3) {
-            nextSet.add(p.stage.id);
-            reached3++;
-          } else {
-            under3++;
-          }
-        }
-        state.clearedIds = nextSet;
-        state.settings.focusUncleared = true;
+        state.manualClearedIds.clear();
+        state.manualUnclearedIds.clear();
         filterMode = 'uncleared';
         syncStageProgress();
+        const reached3 = state.clearedIds.size;
+        const under3 = allStages.length - reached3;
         showToast(
           t(
-            `⚡ 自动识别完成：${reached3} 关已满 3★，还剩 ${under3} 关待三星（已自动开启聚焦模式）`,
-            `⚡ Auto-detected: ${reached3} stages at 3★, ${under3} remaining (focus mode ON)`,
-            `⚡ Tự nhận diện xong: ${reached3} ải đạt 3★, còn ${under3} ải chưa đủ 3★`
+            `⚡ 已按当前衣柜重新识别：${reached3} 关已满 3★，还剩 ${under3} 关待三星`,
+            `⚡ Synced from wardrobe: ${reached3} stages at 3★, ${under3} remaining`,
+            `⚡ Đã đồng bộ theo tủ đồ: ${reached3} ải đạt 3★, còn ${under3} ải chưa đủ 3★`
           )
         );
-        renderProgressBody();
       };
 
       drawer.querySelector('[data-action="export-progress"]').onclick = () => triggerExportJson();
@@ -2051,17 +2108,15 @@
 
       drawer.querySelectorAll('[data-action="partner-mark-all"]').forEach((btn) => {
         btn.onclick = () => {
-          for (const dl of partnerStages) state.clearedIds.add(dl.id);
+          for (const dl of partnerStages) setStageCleared(dl.id, true);
           syncStageProgress();
-          renderProgressBody();
         };
       });
 
       drawer.querySelectorAll('[data-action="partner-clear-all"]').forEach((btn) => {
         btn.onclick = () => {
-          for (const dl of partnerStages) state.clearedIds.delete(dl.id);
+          for (const dl of partnerStages) setStageCleared(dl.id, false);
           syncStageProgress();
-          renderProgressBody();
         };
       });
 
@@ -2071,22 +2126,18 @@
           const mark = btn.dataset.mark === '1';
           for (const dl of partnerStages) {
             if (dl.mapid === mapid) {
-              if (mark) state.clearedIds.add(dl.id);
-              else state.clearedIds.delete(dl.id);
+              setStageCleared(dl.id, mark);
             }
           }
           syncStageProgress();
-          renderProgressBody();
         };
       });
 
       drawer.querySelectorAll('[data-action="toggle-stage"]').forEach((cb) => {
         cb.onchange = (e) => {
           const sid = parseInt(cb.dataset.stageId, 10);
-          if (e.target.checked) state.clearedIds.add(sid);
-          else state.clearedIds.delete(sid);
+          setStageCleared(sid, !!e.target.checked);
           syncStageProgress();
-          renderProgressBody();
         };
       });
 
@@ -2120,10 +2171,16 @@
           );
         } else {
           state.evaluator.setWardrobe(state.ownedIds);
-          state.evaluator.setStageProgress(state.clearedIds, state.settings.focusUncleared);
         }
+        recomputeClearedIds();
       }
       renderToolbar();
+      if (document.querySelector('.filh-card-badge')) {
+        scanExplorePage();
+      }
+      if (typeof state.rerenderProgressDrawer === 'function') {
+        state.rerenderProgressDrawer();
+      }
       if (notify) {
         showToast(
           state.loggedIn

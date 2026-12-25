@@ -501,6 +501,8 @@
     constructor(siteData, ownedIdsSet, clearedStageIds = new Set(), focusUncleared = false) {
       this.siteData = siteData;
       this.scenarioCache = new Map();
+      this._datingProgress = null;
+      this._autoClearedIds = null;
       this.clearedStageIds = new Set(clearedStageIds);
       this.focusUncleared = !!focusUncleared;
       this.setWardrobe(ownedIdsSet);
@@ -513,8 +515,10 @@
 
     /**
      * Evaluate current wardrobe's exact 13-slot optimal score & star rating for all dating stages.
+     * Cached until setWardrobe() is called.
      */
     scanAllDatingProgress() {
+      if (this._datingProgress) return this._datingProgress;
       const results = [];
       for (const dl of this.siteData.datingLevels) {
         const ctx = this.getContext(dl.styles, dl.labels);
@@ -526,7 +530,27 @@
         const gapTo3 = dl.star3 > 0 ? Math.max(0, dl.star3 - score) : 0;
         results.push({ stage: dl, score, stars, gapTo3 });
       }
+      this._datingProgress = results;
       return results;
+    }
+
+    /**
+     * Automatically identify all dating stages where current wardrobe already reaches 3★.
+     */
+    getAutoClearedIds() {
+      if (this._autoClearedIds) return new Set(this._autoClearedIds);
+      if (!this.ownedIds || this.ownedIds.size === 0) {
+        return new Set();
+      }
+      const set = new Set();
+      const progress = this.scanAllDatingProgress();
+      for (const p of progress) {
+        if (p.stars === 3) {
+          set.add(Number(p.stage.id));
+        }
+      }
+      this._autoClearedIds = set;
+      return new Set(set);
     }
 
     setWardrobe(ownedIdsSet) {
@@ -539,6 +563,8 @@
         }
       }
       this.scenarioCache.clear();
+      this._datingProgress = null;
+      this._autoClearedIds = null;
     }
 
     getContext(targetStyles, targetLabels) {
