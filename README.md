@@ -41,12 +41,12 @@ A 100% local, privacy-friendly outfit optimizer for [outfit.flippedinlove.app](h
 - Coming soon to Chrome Web Store; developers can also clone this repo and load it unpacked via `chrome://extensions/`.
 
 ### 📱 iPhone / iPad（Safari）& 通用油猴脚本（Userscript）
-1. 在 App Store 安装免费应用 **Stay**（或 **Userscripts**），并在 `设置 → Safari 浏览器 → 扩展` 中启用。
+1. 在 App Store 安装免费应用 **Stay**，并在 `设置 → Safari 浏览器 → 扩展` 中启用。
 2. 打开本仓库右侧 **[Releases](../../releases)** 页面，点击附件 **`fil-wardrobe-helper.user.js`** 并导入到 Stay。
 3. 使用 Safari 访问 [outfit.flippedinlove.app](https://outfit.flippedinlove.app/) 即可使用！
 *(电脑端与安卓端已安装 Tampermonkey / Violentmonkey 的用户，同样可直接安装 `fil-wardrobe-helper.user.js`。)*
 
-1. Install the free **Stay** (or **Userscripts**) app from the App Store and enable it in `Settings → Safari → Extensions`.
+1. Install the free **Stay** app from the App Store and enable it in `Settings → Safari → Extensions`.
 2. Open the **[Releases](../../releases)** page, tap **`fil-wardrobe-helper.user.js`**, and import it into Stay.
 3. Visit [outfit.flippedinlove.app](https://outfit.flippedinlove.app/) in Safari!
 
