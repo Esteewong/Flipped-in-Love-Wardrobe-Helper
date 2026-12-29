@@ -2,25 +2,77 @@
 
 .filh-toolbar {
   position: fixed;
-  right: 16px;
-  bottom: 72px;
   z-index: 99990;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   font-size: 13px;
   color: #2c2438;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(10px);
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(12px);
   border: 1px solid #e4d8f2;
   border-radius: 14px;
-  box-shadow: 0 8px 28px rgba(72, 42, 114, 0.18);
-  width: 268px;
+  box-shadow: 0 8px 28px rgba(72, 42, 114, 0.22);
+  width: 272px;
+  max-height: calc(100vh - 96px);
   overflow: hidden;
-  transition: width 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
 }
 
-.filh-toolbar.filh-collapsed {
-  width: auto;
+.filh-toolbar.filh-snapping {
+  transition: left 0.22s cubic-bezier(0.22, 1, 0.36, 1), top 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* iPhone AssistiveTouch-style Draggable Edge-Snapping Orb when collapsed */
+.filh-toolbar.filh-collapsed {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: linear-gradient(135deg, rgba(109, 74, 255, 0.9) 0%, rgba(192, 84, 151, 0.9) 100%);
+  box-shadow: 0 6px 20px rgba(109, 74, 255, 0.38);
+  opacity: 0.86;
+  cursor: grab;
+  touch-action: none;
+  overflow: visible;
+}
+
+.filh-toolbar.filh-collapsed:hover,
+.filh-toolbar.filh-collapsed.filh-dragging {
+  opacity: 1;
+  transform: scale(1.05);
+}
+
+.filh-toolbar.filh-collapsed.filh-dragging {
+  cursor: grabbing;
+}
+
+.filh-fab-inner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.filh-fab-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #22c55e;
+}
+
+.filh-fab-dot.warn { background: #f59e0b; }
+.filh-fab-dot.err { background: #ef4444; }
 
 .filh-toolbar-header {
   display: flex;
@@ -30,8 +82,34 @@
   padding: 9px 12px;
   background: linear-gradient(135deg, #6d4aff 0%, #c05497 100%);
   color: #fff;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
   user-select: none;
+  flex-shrink: 0;
+}
+
+.filh-toolbar.filh-dragging .filh-toolbar-header {
+  cursor: grabbing;
+}
+
+.filh-toolbar-close-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.filh-toolbar-close-btn:hover {
+  background: rgba(255, 255, 255, 0.34);
 }
 
 .filh-toolbar-title {
@@ -48,10 +126,95 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
+.filh-toolbar.filh-collapsed .filh-toolbar-header,
 .filh-toolbar.filh-collapsed .filh-toolbar-body {
   display: none;
+}
+
+/* v2 site card badge & quick +/- button polish inside button[data-item] */
+button[data-item] {
+  isolation: isolate;
+}
+
+.filh-v2-badge {
+  position: absolute !important;
+  top: 5px !important;
+  left: 5px !important;
+  z-index: 1 !important;
+  max-width: calc(100% - 36px) !important;
+  pointer-events: none;
+}
+
+.filh-v2-quickbtn {
+  position: absolute !important;
+  top: auto !important;
+  bottom: 20px !important;
+  right: 2px !important;
+  z-index: 2 !important;
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 50% !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 13px !important;
+  font-weight: 800 !important;
+  line-height: 1 !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28) !important;
+  user-select: none;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .filh-v2-quickbtn {
+    width: 24px !important;
+    height: 24px !important;
+    font-size: 14px !important;
+  }
+
+  .filh-progress-backdrop .filh-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    border-radius: 14px;
+    gap: 4px;
+  }
+
+  .filh-progress-backdrop .filh-tab {
+    padding: 6px 6px;
+    font-size: 11.5px;
+  }
+}
+
+/* Compact status dot for collapsed mini suit-preview thumbnails (< 76px wide) */
+.filh-card-badge.filh-mini-dot {
+  top: 2px !important;
+  left: 2px !important;
+  width: 11px !important;
+  height: 11px !important;
+  min-width: 11px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  border: 1.5px solid #fff !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32) !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+  overflow: hidden !important;
+}
+
+/* v2 <dialog open> panel polish (clean on both Rose light & Midnight dark themes) */
+dialog .filh-modal-panel {
+  margin: 10px 0 12px;
+  color: #2c2438;
+  background: #ffffff;
+  border: 1px solid #e4d8f2;
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 2px 10px rgba(72, 42, 114, 0.08);
+  text-align: left;
 }
 
 .filh-status-row {
@@ -532,7 +695,7 @@
   border-top: 1px solid #ece4f7;
 }
 
-/* Optimal Outfit Drawer */
+/* Optimal Outfit Drawer (supports native <dialog> Top Layer above site modals) */
 .filh-drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -542,6 +705,33 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
+}
+
+dialog.filh-drawer-backdrop {
+  border: none;
+  margin: 0;
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100vh;
+  background: transparent;
+  padding: 16px;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+dialog.filh-drawer-backdrop:not([open]) {
+  display: none;
+}
+
+dialog.filh-drawer-backdrop[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+dialog.filh-drawer-backdrop::backdrop {
+  background: rgba(20, 12, 36, 0.48);
 }
 
 .filh-drawer {
@@ -813,18 +1003,14 @@
 
 /* Mobile / Narrow Screen Responsive Polish (iPhone Safari Userscript & Firefox Android) */
 @media (max-width: 640px) {
-  .filh-toolbar {
-    right: 8px;
-    bottom: 68px;
-    width: min(300px, calc(100vw - 16px));
-    max-height: 72vh;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+  .filh-toolbar:not(.filh-collapsed) {
+    width: min(296px, calc(100vw - 16px));
+    max-height: 74vh;
   }
 
   .filh-toolbar.filh-collapsed {
-    width: auto;
-    max-height: none;
+    width: 46px;
+    height: 46px;
   }
 
   .filh-toolbar-header {

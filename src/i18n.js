@@ -16,6 +16,12 @@
       const l = localStorage.getItem('fil_language');
       if (l === 'cn' || l === 'tw' || l === 'en' || l === 'vn') return l;
     } catch (_) {}
+    try {
+      const htmlLang = (document.documentElement && document.documentElement.lang || '').toLowerCase();
+      if (htmlLang.startsWith('zh-hant') || htmlLang === 'zh-tw') return 'tw';
+      if (htmlLang.startsWith('zh')) return 'cn';
+      if (htmlLang.startsWith('vi')) return 'vn';
+    } catch (_) {}
     return 'en';
   }
 
@@ -43,7 +49,8 @@
       bracelet: '手饰',
       handheld: '手提',
       socks: '袜子',
-      shoes: '鞋子'
+      shoes: '鞋子',
+      pose: '动作'
     },
     tw: {
       hair: '髮型',
@@ -58,7 +65,8 @@
       bracelet: '手飾',
       handheld: '手提',
       socks: '襪子',
-      shoes: '鞋子'
+      shoes: '鞋子',
+      pose: '動作'
     },
     en: {
       hair: 'Hairstyles',
@@ -73,7 +81,8 @@
       bracelet: 'Wristwear',
       handheld: 'Others',
       socks: 'Legwear',
-      shoes: 'Shoes'
+      shoes: 'Shoes',
+      pose: 'Poses'
     },
     vn: {
       hair: 'Kiểu tóc',
@@ -88,7 +97,8 @@
       bracelet: 'Tay',
       handheld: 'Cầm tay',
       socks: 'Tất',
-      shoes: 'Giày'
+      shoes: 'Giày',
+      pose: 'Tư thế'
     }
   };
 

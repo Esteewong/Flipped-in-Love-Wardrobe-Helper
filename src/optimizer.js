@@ -141,23 +141,45 @@
   }
 
   /**
-   * Compute exact Combined Score of a list of items (matches website `index.svelte` exactly).
+   * Compute Pose multiplicative bonus matching the v2 site schema:
+   * poseMeta = [alwaysPct, extraPct, styles[], labels[]]
+   * mult = 1 + (alwaysPct + (hitsStyleOrLabel ? extraPct : 0)) / 100
+   */
+  function getPoseMultiplier(poseItem, targetStyles, targetLabels) {
+    if (!poseItem || !Array.isArray(poseItem.poseMeta)) return 1;
+    const alwaysPct = Number(poseItem.poseMeta[0]) || 0;
+    const extraPct = Number(poseItem.poseMeta[1]) || 0;
+    const pStyles = Array.isArray(poseItem.poseMeta[2]) ? poseItem.poseMeta[2] : [];
+    const pLabels = Array.isArray(poseItem.poseMeta[3]) ? poseItem.poseMeta[3] : [];
+    const hitsStyle = pStyles.some((s) => targetStyles.includes(Number(s)));
+    const hitsLabel = pLabels.some((l) => targetLabels.includes(Number(l)));
+    const pct = alwaysPct + (hitsStyle || hitsLabel ? extraPct : 0);
+    return 1 + pct / 100;
+  }
+
+  /**
+   * Compute exact Combined Score of a list of items (matches both v1 and v2 with Pose bonus).
    */
   function computeCombinedScore(items, targetStyles, targetLabels) {
     const totals = new Float64Array(12);
+    let poseMult = 1;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (!it) continue;
+      if (it.type === 'pose' && it.poseMeta) {
+        poseMult = getPoseMultiplier(it, targetStyles, targetLabels);
+      }
       const vec = it._vec || computeItemVector(it, targetStyles, targetLabels);
       for (let s = 0; s < 12; s++) {
         totals[s] += vec[s];
       }
     }
-    // Sort descending and sum top 6
+    // Sort descending and sum top 6, then apply Pose multiplier
     const arr = Array.from(totals).sort((a, b) => b - a);
     let raw = 0;
     for (let i = 0; i < 6; i++) raw += arr[i];
-    return { raw, display: Math.ceil(raw), totals };
+    const finalRaw = raw * poseMult;
+    return { raw: finalRaw, display: Math.ceil(finalRaw), totals, poseMult };
   }
 
   /**
@@ -202,7 +224,7 @@
    * Once built, evaluating ANY candidate item (whether Dress, Top, Bottom, or accessory)
    * takes < 0.05ms!
    */
-  function buildScenarioContext(ownedBySlot, targetStyles, targetLabels) {
+  function buildScenarioContext(ownedBySlot, targetStyles, targetLabels, ownedPoses = []) {
     // Determine which of the 12 style indices can be non-zero
     const activeIdx = [];
     for (let i = 0; i < 12; i++) {
@@ -279,19 +301,43 @@
       }
     }
 
-    // Extract overall baseline optimal outfit
+    // Prepare owned poses (v2 new site)
+    const poseEntries = (ownedPoses || []).map((p) => ({
+      item: p,
+      vec: computeItemVector(p, targetStyles, targetLabels),
+      mult: getPoseMultiplier(p, targetStyles, targetLabels)
+    }));
+
+    // Extract overall baseline optimal outfit (including best owned pose if any)
     let bestSIdx = 0;
     let bestTotalRaw = -1;
+    let bestBaselinePose = null;
     let bestBodyOnlyTBIdx = 0;
     let bestBodyOnlyTBRaw = -1;
     let bestBodyOnlyDrIdx = 0;
     let bestBodyOnlyDrRaw = -1;
 
     for (let si = 0; si < numS; si++) {
-      const total = nonBodySum[si] + bodyBestVal[si];
+      const S = subsets[si];
+      const clothesTotal = nonBodySum[si] + bodyBestVal[si];
+      let total = clothesTotal;
+      let winPose = null;
+      if (poseEntries.length > 0) {
+        for (let pi = 0; pi < poseEntries.length; pi++) {
+          const pe = poseEntries[pi];
+          let pSum = 0;
+          for (let k = 0; k < S.length; k++) pSum += pe.vec[S[k]];
+          const withP = (clothesTotal + pSum) * pe.mult;
+          if (withP > total) {
+            total = withP;
+            winPose = pe.item;
+          }
+        }
+      }
       if (total > bestTotalRaw) {
         bestTotalRaw = total;
         bestSIdx = si;
+        bestBaselinePose = winPose;
       }
       const tb = bestSlotVal.top[si] + bestSlotVal.bottom[si];
       if (tb > bestBodyOnlyTBRaw) {
@@ -305,7 +351,7 @@
       }
     }
 
-    function reconstructOutfit(si, forceMode) {
+    function reconstructOutfit(si, forceMode, poseItem = bestBaselinePose) {
       const outfit = {};
       for (const slot of NON_BODY_SLOTS) {
         if (bestSlotItem[slot][si]) outfit[slot] = bestSlotItem[slot][si];
@@ -322,10 +368,11 @@
         if (bestSlotItem.top[si]) outfit.top = bestSlotItem.top[si];
         if (bestSlotItem.bottom[si]) outfit.bottom = bestSlotItem.bottom[si];
       }
+      if (poseItem) outfit.pose = poseItem;
       return outfit;
     }
 
-    const baselineOutfit = reconstructOutfit(bestSIdx);
+    const baselineOutfit = reconstructOutfit(bestSIdx, undefined, bestBaselinePose);
     const baselineScore = computeCombinedScore(
       Object.values(baselineOutfit),
       targetStyles,
@@ -349,6 +396,7 @@
       targetLabels,
       activeIdx,
       subsets,
+      poseEntries,
       bestSlotVal,
       bestSlotItem,
       nonBodySum,
@@ -366,21 +414,24 @@
 
   /**
    * Evaluate equipping a candidate item `cand` into the user's owned wardrobe for a prebuilt scenario.
-   * Returns exact full-13-slot optimal score WITH `cand` forced vs baseline WITHOUT `cand`,
-   * plus body-only (Dress vs Top+Bottom) comparison when `cand` is dress/top/bottom.
+   * Supports all 13 clothing slots AND Pose items (category 13) with exact multiplicative synergy!
    */
   function evaluateCandidateInContext(ctx, cand) {
     const slot = cand.type;
     const vec = computeItemVector(cand, ctx.targetStyles, ctx.targetLabels);
     const subsets = ctx.subsets;
     const numS = subsets.length;
+    const poseEntries = ctx.poseEntries || [];
 
     let bestSIdx = 0;
     let bestWithRaw = -1;
+    let bestWithPose = null;
 
     // Also track body-only (Dress vs Top+Bottom) best when cand is body slot
     let bestBodySIdx = 0;
     let bestBodyWithRaw = -1;
+
+    const candPoseMult = slot === 'pose' ? getPoseMultiplier(cand, ctx.targetStyles, ctx.targetLabels) : 1;
 
     for (let si = 0; si < numS; si++) {
       const S = subsets[si];
@@ -388,33 +439,57 @@
       for (let k = 0; k < S.length; k++) candVal += vec[S[k]];
 
       let total;
-      if (slot === 'dress') {
-        total = ctx.nonBodySum[si] + candVal;
-        if (candVal > bestBodyWithRaw) {
-          bestBodyWithRaw = candVal;
-          bestBodySIdx = si;
-        }
-      } else if (slot === 'top') {
-        const pairVal = candVal + ctx.bestSlotVal.bottom[si];
-        total = ctx.nonBodySum[si] + pairVal;
-        if (pairVal > bestBodyWithRaw) {
-          bestBodyWithRaw = pairVal;
-          bestBodySIdx = si;
-        }
-      } else if (slot === 'bottom') {
-        const pairVal = ctx.bestSlotVal.top[si] + candVal;
-        total = ctx.nonBodySum[si] + pairVal;
-        if (pairVal > bestBodyWithRaw) {
-          bestBodyWithRaw = pairVal;
-          bestBodySIdx = si;
-        }
+      let winPose = null;
+
+      if (slot === 'pose') {
+        const clothesTotal = ctx.nonBodySum[si] + ctx.bodyBestVal[si];
+        total = (clothesTotal + candVal) * candPoseMult;
+        winPose = cand;
       } else {
-        total = ctx.nonBodySum[si] - ctx.bestSlotVal[slot][si] + candVal + ctx.bodyBestVal[si];
+        let clothesTotal;
+        if (slot === 'dress') {
+          clothesTotal = ctx.nonBodySum[si] + candVal;
+          if (candVal > bestBodyWithRaw) {
+            bestBodyWithRaw = candVal;
+            bestBodySIdx = si;
+          }
+        } else if (slot === 'top') {
+          const pairVal = candVal + ctx.bestSlotVal.bottom[si];
+          clothesTotal = ctx.nonBodySum[si] + pairVal;
+          if (pairVal > bestBodyWithRaw) {
+            bestBodyWithRaw = pairVal;
+            bestBodySIdx = si;
+          }
+        } else if (slot === 'bottom') {
+          const pairVal = ctx.bestSlotVal.top[si] + candVal;
+          clothesTotal = ctx.nonBodySum[si] + pairVal;
+          if (pairVal > bestBodyWithRaw) {
+            bestBodyWithRaw = pairVal;
+            bestBodySIdx = si;
+          }
+        } else {
+          clothesTotal = ctx.nonBodySum[si] - ctx.bestSlotVal[slot][si] + candVal + ctx.bodyBestVal[si];
+        }
+
+        total = clothesTotal;
+        if (poseEntries.length > 0) {
+          for (let pi = 0; pi < poseEntries.length; pi++) {
+            const pe = poseEntries[pi];
+            let pSum = 0;
+            for (let k = 0; k < S.length; k++) pSum += pe.vec[S[k]];
+            const withP = (clothesTotal + pSum) * pe.mult;
+            if (withP > total) {
+              total = withP;
+              winPose = pe.item;
+            }
+          }
+        }
       }
 
       if (total > bestWithRaw) {
         bestWithRaw = total;
         bestSIdx = si;
+        bestWithPose = winPose;
       }
     }
 
@@ -443,6 +518,7 @@
         if (ctx.bestSlotItem.bottom[bestSIdx]) withOutfit.bottom = ctx.bestSlotItem.bottom[bestSIdx];
       }
     }
+    if (bestWithPose) withOutfit.pose = bestWithPose;
 
     const withScore = computeCombinedScore(
       Object.values(withOutfit),
@@ -556,10 +632,15 @@
     setWardrobe(ownedIdsSet) {
       this.ownedIds = new Set(ownedIdsSet);
       this.ownedBySlot = {};
+      this.ownedPoses = [];
       for (const slot of SLOTS) this.ownedBySlot[slot] = [];
       for (const item of this.siteData.scoreList) {
         if (this.ownedIds.has(Number(item.dressid))) {
-          this.ownedBySlot[item.type].push(item);
+          if (item.type === 'pose') {
+            this.ownedPoses.push(item);
+          } else if (this.ownedBySlot[item.type]) {
+            this.ownedBySlot[item.type].push(item);
+          }
         }
       }
       this.scenarioCache.clear();
@@ -572,7 +653,7 @@
       const lNorm = Array.from(new Set(targetLabels.map(Number))).sort((a, b) => a - b);
       const key = sNorm.join(',') + '|' + lNorm.join(',');
       if (!this.scenarioCache.has(key)) {
-        this.scenarioCache.set(key, buildScenarioContext(this.ownedBySlot, sNorm, lNorm));
+        this.scenarioCache.set(key, buildScenarioContext(this.ownedBySlot, sNorm, lNorm, this.ownedPoses));
       }
       return this.scenarioCache.get(key);
     }
@@ -589,8 +670,18 @@
       if (!cand) return null;
 
       const owned = this.ownedIds.has(Number(dressid));
-      const ownTop2Styles = cand.styleOrder.slice(0, 2).map((s) => parseInt(s, 10));
-      const ownLabels = (cand.labels || []).map((l) => parseInt(l, 10)).filter((x) => !Number.isNaN(x));
+      let ownTop2Styles = cand.styleOrder.slice(0, 2).map((s) => parseInt(s, 10));
+      if (ownTop2Styles.length === 0 && Array.isArray(cand.poseMeta) && Array.isArray(cand.poseMeta[2])) {
+        ownTop2Styles = cand.poseMeta[2].slice(0, 2).map((s) => parseInt(s, 10));
+      }
+      const ownLabels = Array.from(
+        new Set(
+          (cand.labels || [])
+            .concat(Array.isArray(cand.poseMeta) && Array.isArray(cand.poseMeta[3]) ? cand.poseMeta[3] : [])
+            .map((l) => parseInt(l, 10))
+            .filter((x) => !Number.isNaN(x))
+        )
+      );
 
       // 1. All 64 Fashion Week themes
       const fwUpgrades = [];
@@ -636,15 +727,17 @@
 
         if (!this.focusUncleared && dl.labels.length === 0) continue;
 
-        // If stage requires labels, check if cand matches all required labels
-        let labelOk = true;
-        for (let i = 0; i < dl.labels.length; i++) {
-          if (!cand.labels.includes(String(dl.labels[i]))) {
-            labelOk = false;
-            break;
+        // If stage requires labels, check if cand matches all required labels (Poses apply globally via alwaysPct/style bonus)
+        if (cand.type !== 'pose') {
+          let labelOk = true;
+          for (let i = 0; i < dl.labels.length; i++) {
+            if (!cand.labels.includes(String(dl.labels[i]))) {
+              labelOk = false;
+              break;
+            }
           }
+          if (!labelOk) continue;
         }
-        if (!labelOk) continue;
 
         const ctx = this.getContext(dl.styles, dl.labels);
         const key = ctx.targetStyles.join(',') + '|' + ctx.targetLabels.join(',');
@@ -724,6 +817,7 @@
     SLOT_LABELS_CN,
     ALL_STYLES,
     RANK_MULT,
+    getPoseMultiplier,
     computeItemVector,
     computeSingleItemScore,
     computeCombinedScore,

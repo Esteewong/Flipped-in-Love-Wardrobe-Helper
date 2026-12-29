@@ -516,13 +516,240 @@
     return { dressScoreUrl, indexPageUrl };
   }
 
+  const V2_CATEGORY_SLOTS = [
+    'hair',
+    'makeup',
+    'top',
+    'bottom',
+    'dress',
+    'headwear',
+    'glasses',
+    'necklace',
+    'earrings',
+    'bracelet',
+    'handheld',
+    'socks',
+    'shoes',
+    'pose'
+  ];
+
+  const V2_GUY_TO_PRINID = [400001, 400002, 400003, 400004];
+
+  function mergeV2NamesIntoSiteData(siteData, lang, namesJson) {
+    if (!siteData || !namesJson) return;
+    const itemNames = Array.isArray(namesJson.items) ? namesJson.items : [];
+    for (const item of siteData.scoreList) {
+      const meta = siteData.metaDict[String(item.dressid)];
+      if (meta && typeof meta.index === 'number' && itemNames[meta.index]) {
+        if (!meta.name || typeof meta.name !== 'object') meta.name = {};
+        meta.name[lang] = itemNames[meta.index];
+      }
+    }
+    const showNames = Array.isArray(namesJson.shows) ? namesJson.shows : [];
+    for (const fs of siteData.fashionShows) {
+      if (typeof fs.index === 'number' && showNames[fs.index]) {
+        if (!fs.name || typeof fs.name !== 'object') fs.name = {};
+        fs.name[lang] = showNames[fs.index];
+      }
+    }
+    const stageNames = Array.isArray(namesJson.stages) ? namesJson.stages : [];
+    const chapMap = new Map();
+    if (Array.isArray(namesJson.chapters)) {
+      for (const tup of namesJson.chapters) {
+        if (Array.isArray(tup) && tup.length >= 3) {
+          chapMap.set(`${tup[0]}_${tup[1]}`, tup[2]);
+        }
+      }
+    }
+    for (const dl of siteData.datingLevels) {
+      if (typeof dl.index === 'number' && stageNames[dl.index]) {
+        if (!dl.name || typeof dl.name !== 'object') dl.name = {};
+        dl.name[lang] = stageNames[dl.index];
+      }
+      const chName = chapMap.get(`${dl.guyId}_${dl.mapid}`);
+      if (chName) {
+        if (!dl.chapterName || typeof dl.chapterName !== 'object') dl.chapterName = {};
+        dl.chapterName[lang] = chName;
+      }
+    }
+    if (namesJson.styles && typeof namesJson.styles === 'object') {
+      for (const [sid, val] of Object.entries(namesJson.styles)) {
+        if (!siteData.styles[sid]) siteData.styles[sid] = {};
+        siteData.styles[sid][lang] = val;
+      }
+    }
+    if (namesJson.labels && typeof namesJson.labels === 'object') {
+      for (const [lid, val] of Object.entries(namesJson.labels)) {
+        if (!siteData.labels[lid]) siteData.labels[lid] = {};
+        siteData.labels[lid][lang] = val;
+      }
+    }
+    siteData.loadedLangs.add(lang);
+  }
+
+  async function ensureLanguageLoaded(siteData, lang) {
+    if (!siteData || siteData.siteVersion !== 'v2' || !siteData.dataManifest) return;
+    const target = lang === 'cn' || lang === 'tw' || lang === 'en' || lang === 'vn' ? lang : 'en';
+    if (siteData.loadedLangs && siteData.loadedLangs.has(target)) return;
+    const url = siteData.dataManifest[`names.${target}`];
+    if (!url) return;
+    try {
+      const namesJson = await fetch(url).then((r) => (r.ok ? r.json() : null));
+      if (namesJson) mergeV2NamesIntoSiteData(siteData, target, namesJson);
+    } catch (err) {
+      console.warn('[FiL Helper] Failed to load v2 language pack:', target, err);
+    }
+  }
+
+  async function tryLoadV2SiteData() {
+    let manifestRes;
+    try {
+      manifestRes = await fetch('/data.json');
+    } catch (_) {
+      return null;
+    }
+    if (!manifestRes || !manifestRes.ok) return null;
+    const ct = (manifestRes.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('json')) {
+      // Old SvelteKit SPA might return index.html (200) for unknown paths
+      return null;
+    }
+    const dataManifest = await manifestRes.json().catch(() => null);
+    if (!dataManifest || !dataManifest.items || !dataManifest.levels) return null;
+
+    const curLang = getLang();
+    const langsToFetch = Array.from(new Set([curLang, 'en']));
+    const [itemsJson, levelsJson, ...namePacks] = await Promise.all([
+      fetch(dataManifest.items).then((r) => r.json()),
+      fetch(dataManifest.levels).then((r) => r.json()),
+      ...langsToFetch.map((l) =>
+        dataManifest[`names.${l}`] ? fetch(dataManifest[`names.${l}`]).then((r) => (r.ok ? r.json() : null)) : null
+      )
+    ]);
+
+    const posesRaw = (itemsJson && itemsJson.poses) || {};
+    const rawItems = Array.isArray(itemsJson && itemsJson.items) ? itemsJson.items : [];
+    const scoreList = [];
+    const scoreById = new Map();
+    const bySlot = {};
+    const metaDict = {};
+
+    for (let idx = 0; idx < rawItems.length; idx++) {
+      const row = rawItems[idx];
+      if (!Array.isArray(row) || row.length < 7) continue;
+      const id = Number(row[0]);
+      const cat = Number(row[1]);
+      const slot = V2_CATEGORY_SLOTS[cat];
+      if (!slot) continue;
+      const stars = Number(row[2]) || 0;
+      const suitId = Number(row[3]) || 0;
+      const styleOrder = Array.isArray(row[4]) ? row[4].map(String) : [];
+      const scores = Array.isArray(row[5]) ? row[5].map(Number) : [];
+      const labels = Array.isArray(row[6]) ? row[6].map(String) : [];
+      const poseMeta = cat === 13 ? posesRaw[String(id)] || null : null;
+
+      const itemObj = {
+        dressid: id,
+        type: slot,
+        labels,
+        scores,
+        styleOrder,
+        poseMeta
+      };
+      scoreList.push(itemObj);
+      scoreById.set(id, itemObj);
+      if (!bySlot[slot]) bySlot[slot] = [];
+      bySlot[slot].push(itemObj);
+
+      metaDict[String(id)] = {
+        dressid: id,
+        index: idx,
+        type: slot,
+        star: stars,
+        suitid: suitId,
+        label: labels,
+        name: { en: `#${id}` }
+      };
+    }
+
+    const fashionShows = [];
+    const rawShows = Array.isArray(levelsJson && levelsJson.shows) ? levelsJson.shows : [];
+    for (let idx = 0; idx < rawShows.length; idx++) {
+      const row = rawShows[idx];
+      if (!Array.isArray(row) || row.length < 4) continue;
+      fashionShows.push({
+        id: Number(row[0]),
+        index: idx,
+        name: { en: `Theme ${row[0]}`, cn: `主题 ${row[0]}` },
+        styles: Array.isArray(row[1]) ? row[1].map(Number) : [],
+        labels: Array.isArray(row[2]) ? row[2].map(Number) : [],
+        star1: Array.isArray(row[3]) ? Number(row[3][0]) || 0 : 0
+      });
+    }
+
+    const datingLevels = [];
+    const rawDates = Array.isArray(levelsJson && levelsJson.dates) ? levelsJson.dates : [];
+    for (let idx = 0; idx < rawDates.length; idx++) {
+      const row = rawDates[idx];
+      if (!Array.isArray(row) || row.length < 6) continue;
+      const guyId = Number(row[0]);
+      const prinid = V2_GUY_TO_PRINID[guyId] || 400001 + guyId;
+      const mapid = Number(row[1]);
+      const stageid = Number(row[2]);
+      const thresholds = Array.isArray(row[5]) ? row[5] : [];
+      datingLevels.push({
+        id: prinid * 10000 + mapid * 100 + stageid,
+        index: idx,
+        guyId,
+        prinid,
+        partnerName: PARTNER_MAP[prinid] || { en: `Partner ${prinid}`, cn: `男主 ${prinid}` },
+        mapid,
+        stageid,
+        chapterName: null,
+        name: { en: `${mapid}-${stageid}`, cn: `${mapid}-${stageid}` },
+        styles: Array.isArray(row[3]) ? row[3].map(Number) : [],
+        labels: Array.isArray(row[4]) ? row[4].map(Number) : [],
+        star1: Number(thresholds[0]) || 0,
+        star2: Number(thresholds[1]) || 0,
+        star3: Number(thresholds[2]) || 0
+      });
+    }
+
+    const siteData = {
+      siteVersion: 'v2',
+      dataManifest,
+      loadedLangs: new Set(),
+      scoreList,
+      scoreById,
+      bySlot,
+      metaDict,
+      poses: posesRaw,
+      styles: {},
+      labels: {},
+      fashionShows,
+      datingLevels
+    };
+
+    langsToFetch.forEach((l, i) => {
+      if (namePacks[i]) mergeV2NamesIntoSiteData(siteData, l, namePacks[i]);
+    });
+
+    return siteData;
+  }
+
   /**
    * Load full catalog + style/label dictionaries + Fashion Show & Dating stage data.
+   * Automatically detects v2 new site (/data.json) vs v1 legacy site.
    */
   let _dataPromise = null;
   async function loadSiteData() {
     if (_dataPromise) return _dataPromise;
     _dataPromise = (async () => {
+      // 1. Auto-detect v2 new website (/data.json)
+      const v2Data = await tryLoadV2SiteData();
+      if (v2Data) return v2Data;
+
+      // 2. Fallback: v1 legacy website (outfit.flippedinlove.app before update)
       const { dressScoreUrl, indexPageUrl } = await discoverChunks();
       if (!dressScoreUrl) {
         throw new Error(
@@ -579,10 +806,12 @@
       }
 
       return {
+        siteVersion: 'v1',
         scoreList,
         scoreById,
         bySlot,
         metaDict,
+        poses: {},
         styles: dicts.styles,
         labels: dicts.labels,
         fashionShows,
@@ -593,6 +822,7 @@
   }
 
   function getLang() {
+    if (FIL.I18n && FIL.I18n.getSiteLang) return FIL.I18n.getSiteLang();
     try {
       const l = localStorage.getItem('fil_language');
       if (l === 'cn' || l === 'tw' || l === 'en' || l === 'vn') return l;
@@ -613,6 +843,7 @@
     extractObjectLiteralContaining,
     parseDressScoreSource,
     parseStagesFromIndexSource,
+    ensureLanguageLoaded,
     loadSiteData,
     getLang,
     localize

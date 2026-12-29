@@ -30,6 +30,8 @@ const header = `// ==UserScript==
 // @license      MIT
 // @homepageURL  https://github.com/Esteewong/Flipped-in-Love-Helper-Extension
 // @supportURL   https://buymeacoffee.com/console.log.itsestee
+// @updateURL    https://github.com/Esteewong/Flipped-in-Love-Helper-Extension/releases/latest/download/fil-wardrobe-helper.user.js
+// @downloadURL  https://github.com/Esteewong/Flipped-in-Love-Helper-Extension/releases/latest/download/fil-wardrobe-helper.user.js
 // ==/UserScript==
 
 (function () {

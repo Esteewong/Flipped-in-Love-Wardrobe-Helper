@@ -33,11 +33,16 @@
     evaluator: null,
     settings: Api.loadSettings(),
     lastScanSummary: '',
+    exploreScanActive: false,
     currentPath: location.pathname,
     currentLang: I18n.getSiteLang(),
     rerenderOptimalDrawer: null,
     rerenderProgressDrawer: null
   };
+
+  function isV2Site() {
+    return Boolean(state.siteData && state.siteData.siteVersion === 'v2');
+  }
 
   function recomputeClearedIds() {
     if (state.evaluator && state.loggedIn && state.ownedIds.size > 0) {
@@ -91,14 +96,17 @@
     }
   }
 
-  function handleLanguageChanged() {
+  async function handleLanguageChanged() {
     const nextLang = I18n.getSiteLang();
     if (nextLang === state.currentLang) return;
     state.currentLang = nextLang;
+    if (isV2Site() && Parser.ensureLanguageLoaded) {
+      await Parser.ensureLanguageLoaded(state.siteData, nextLang);
+    }
     state.lastScanSummary = '';
     renderToolbar();
-    if (document.querySelector('.filh-card-badge')) {
-      scanExplorePage();
+    if (state.exploreScanActive || document.querySelector('.filh-card-badge')) {
+      scanExplorePage(false);
     }
     refreshOpenModalPanel();
     if (document.querySelector('.filh-cand-delta')) {
@@ -122,15 +130,57 @@
   }
 
   function showToast(msg, duration = 2400) {
-    const existing = document.querySelector('.filh-toast');
-    if (existing) existing.remove();
+    document.querySelectorAll('.filh-toast').forEach((n) => n.remove());
     const el = document.createElement('div');
     el.className = 'filh-toast';
     el.textContent = msg;
-    document.body.appendChild(el);
+    const openDialogs = document.querySelectorAll('dialog[open]');
+    const host = openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : document.body;
+    host.appendChild(el);
     setTimeout(() => {
       if (el.parentNode) el.remove();
     }, duration);
+  }
+
+  function createDrawerBackdrop(extraClass, onClose) {
+    const useNativeDialog =
+      typeof HTMLDialogElement !== 'undefined' &&
+      typeof document.createElement('dialog').showModal === 'function';
+    const backdrop = document.createElement(useNativeDialog ? 'dialog' : 'div');
+    backdrop.className = `filh-drawer-backdrop ${useNativeDialog ? 'filh-native-dialog ' : ''}${extraClass}`;
+
+    function close() {
+      if (typeof onClose === 'function') onClose();
+      if (useNativeDialog && backdrop.open) {
+        try {
+          backdrop.close();
+        } catch (_) {}
+      }
+      backdrop.remove();
+    }
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) close();
+    });
+    if (useNativeDialog) {
+      backdrop.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        close();
+      });
+    }
+
+    return {
+      backdrop,
+      close,
+      open() {
+        document.body.appendChild(backdrop);
+        if (useNativeDialog) {
+          try {
+            backdrop.showModal();
+          } catch (_) {}
+        }
+      }
+    };
   }
 
   function getItemName(dressid) {
@@ -205,9 +255,13 @@
 
   function extractDressIdFromElement(el) {
     if (!el) return null;
+    if (el.dataset && el.dataset.item) {
+      const idNum = parseInt(el.dataset.item, 10);
+      if (!Number.isNaN(idNum) && idNum > 0) return idNum;
+    }
     const img = el.querySelector('img[src*="outfits/"]');
     if (img) {
-      const m = img.getAttribute('src').match(/outfits\/(\d+)\.png/);
+      const m = (img.getAttribute('src') || '').match(/outfits\/(\d+)\.png/);
       if (m) return parseInt(m[1], 10);
     }
     const bgEls = el.querySelectorAll('[style*="outfits/"]');
@@ -218,6 +272,18 @@
     const ownStyle = el.getAttribute('style') || '';
     const mSelf = ownStyle.match(/outfits\/(\d+)\.png/);
     if (mSelf) return parseInt(mSelf[1], 10);
+    return null;
+  }
+
+  function extractV2DialogDressId(dialogEl) {
+    if (!dialogEl) return null;
+    const img =
+      dialogEl.querySelector('header .head .portrait img[src*="outfits/"]') ||
+      dialogEl.querySelector('header img[src*="outfits/"]');
+    if (img) {
+      const m = (img.getAttribute('src') || '').match(/outfits\/(\d+)\.png/);
+      if (m) return parseInt(m[1], 10);
+    }
     return null;
   }
 
@@ -309,8 +375,12 @@
     }
 
     let shiftedOthers = 0;
-    for (const s of Optimizer.SLOTS) {
-      if (s === slot || s === 'top' || s === 'bottom' || s === 'dress') continue;
+    const allSlots = [...Optimizer.SLOTS, 'pose'];
+    for (const s of allSlots) {
+      if (s === slot) continue;
+      if ((slot === 'dress' || slot === 'top' || slot === 'bottom') && (s === 'top' || s === 'bottom' || s === 'dress')) {
+        continue;
+      }
       const bId = baselineOutfit[s] ? baselineOutfit[s].dressid : null;
       const wId = withOutfit[s] ? withOutfit[s].dressid : null;
       if (bId !== wId) shiftedOthers++;
@@ -364,18 +434,154 @@
     };
   }
 
-  // ==================== Floating Toolbar ====================
+  // ==================== Floating AssistiveTouch Toolbar (Edge-Snapping) ====================
 
   let toolbarEl = null;
+  let _toolbarDragBound = false;
+
+  function applyToolbarPosition(animate = false) {
+    if (!toolbarEl) return;
+    const side = state.settings.floatSide === 'left' ? 'left' : 'right';
+    const topPct = Math.max(8, Math.min(86, Number(state.settings.floatTopPct) || 72));
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const isCollapsed = !!state.settings.collapsed;
+    const rect = toolbarEl.getBoundingClientRect();
+    const w = rect.width || (isCollapsed ? 48 : Math.min(272, vw - 16));
+    const h = rect.height || (isCollapsed ? 48 : 340);
+    const padX = isCollapsed ? 8 : 10;
+    const leftPx = side === 'left' ? padX : Math.max(padX, vw - w - padX);
+    let topPx = Math.round((topPct / 100) * vh - h / 2);
+    const minTop = 52;
+    const maxTop = Math.max(minTop, vh - h - (vw <= 640 ? 64 : 16));
+    topPx = Math.max(minTop, Math.min(maxTop, topPx));
+
+    toolbarEl.classList.toggle('filh-snapping', !!animate);
+    toolbarEl.style.left = `${leftPx}px`;
+    toolbarEl.style.top = `${topPx}px`;
+    toolbarEl.style.right = 'auto';
+    toolbarEl.style.bottom = 'auto';
+    if (animate) {
+      setTimeout(() => {
+        if (toolbarEl) toolbarEl.classList.remove('filh-snapping');
+      }, 240);
+    }
+  }
+
+  function bindToolbarDrag() {
+    if (!toolbarEl || _toolbarDragBound) return;
+    _toolbarDragBound = true;
+
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+    let activePointerId = null;
+    let suppressNextClickUntil = 0;
+
+    // Swallow trailing synthetic click events right after expanding the orb or ending a drag
+    toolbarEl.addEventListener(
+      'click',
+      (e) => {
+        if (Date.now() < suppressNextClickUntil) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      },
+      true
+    );
+
+    toolbarEl.addEventListener('pointerdown', (e) => {
+      const isCollapsed = !!state.settings.collapsed;
+      const inHeader = e.target && e.target.closest && e.target.closest('.filh-toolbar-header');
+      const onCloseBtn = e.target && e.target.closest && e.target.closest('[data-action="toggle-collapse"]');
+      if (!isCollapsed && (!inHeader || onCloseBtn)) return;
+
+      dragging = true;
+      moved = false;
+      activePointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      const rect = toolbarEl.getBoundingClientRect();
+      origLeft = rect.left;
+      origTop = rect.top;
+      toolbarEl.classList.remove('filh-snapping');
+      try {
+        toolbarEl.setPointerCapture(e.pointerId);
+      } catch (_) {}
+    });
+
+    toolbarEl.addEventListener('pointermove', (e) => {
+      if (!dragging || e.pointerId !== activePointerId) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) >= 6) {
+        moved = true;
+        toolbarEl.classList.add('filh-dragging');
+      }
+      if (!moved) return;
+
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      const rect = toolbarEl.getBoundingClientRect();
+      const nextLeft = Math.max(4, Math.min(vw - rect.width - 4, origLeft + dx));
+      const nextTop = Math.max(8, Math.min(vh - rect.height - 8, origTop + dy));
+      toolbarEl.style.left = `${nextLeft}px`;
+      toolbarEl.style.top = `${nextTop}px`;
+    });
+
+    const finishDrag = (e) => {
+      if (!dragging || e.pointerId !== activePointerId) return;
+      dragging = false;
+      activePointerId = null;
+      toolbarEl.classList.remove('filh-dragging');
+      try {
+        toolbarEl.releasePointerCapture(e.pointerId);
+      } catch (_) {}
+
+      if (!moved) {
+        // Treat clean tap on collapsed orb as expand, and block the trailing click from hitting inner buttons!
+        if (state.settings.collapsed) {
+          suppressNextClickUntil = Date.now() + 380;
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
+          state.settings.collapsed = false;
+          Api.saveSettings(state.settings);
+          renderToolbar();
+        }
+        return;
+      }
+
+      suppressNextClickUntil = Date.now() + 260;
+
+      // Snap magnetically to nearest horizontal edge (left or right) like iPhone AssistiveTouch!
+      const rect = toolbarEl.getBoundingClientRect();
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      state.settings.floatSide = centerX < vw / 2 ? 'left' : 'right';
+      state.settings.floatTopPct = Math.max(8, Math.min(86, Math.round((centerY / vh) * 100)));
+      Api.saveSettings(state.settings);
+      applyToolbarPosition(true);
+    };
+
+    toolbarEl.addEventListener('pointerup', finishDrag);
+    toolbarEl.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('resize', () => applyToolbarPosition(false));
+  }
 
   function renderToolbar() {
     if (!toolbarEl) {
       toolbarEl = document.createElement('div');
       toolbarEl.className = 'filh-toolbar';
       document.body.appendChild(toolbarEl);
+      bindToolbarDrag();
     }
     toolbarEl.classList.toggle('filh-collapsed', !!state.settings.collapsed);
 
+    const v2 = isV2Site();
     const isExplore = location.pathname.startsWith('/explore');
     const isHome = location.pathname === '/' || location.pathname === '';
 
@@ -398,14 +604,86 @@
       }
     }
 
+    if (state.settings.collapsed) {
+      toolbarEl.title = t(
+        '怦然助手（点击展开，按住拖动可吸附左右边）',
+        'FiL Helper (Tap to open, drag to snap left/right)',
+        'Trợ Lý FiL (Nhấn mở, kéo để dính cạnh trái/phải)'
+      );
+      toolbarEl.innerHTML = `
+        <div class="filh-fab-inner">
+          <span>✨</span>
+          <span class="filh-fab-dot ${statusDot}"></span>
+        </div>
+      `;
+      applyToolbarPosition(false);
+      return;
+    }
+
+    toolbarEl.title = '';
     const totalDating = state.siteData ? state.siteData.datingLevels.length : 0;
 
+    const primaryActionRow = v2
+      ? isExplore
+        ? `
+          <div class="filh-btn-row">
+            <button class="filh-btn filh-btn-primary" data-action="scan-explore" ${!state.ready ? 'disabled' : ''}>
+              ${
+                state.exploreScanActive
+                  ? `🔄 ${t('刷新扫页角标', 'Re-scan Badges', 'Quét lại trang')}`
+                  : `🔍 ${t('扫描本页涨分', 'Scan Page', 'Quét trang này')}`
+              }
+            </button>
+            ${
+              state.exploreScanActive
+                ? `<button class="filh-btn filh-btn-secondary" data-action="clear-explore-badges" style="flex:0 0 auto;">✕</button>`
+                : ''
+            }
+          </div>
+        `
+        : `
+          <button class="filh-btn filh-btn-primary" style="width:100%;" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>
+            ⚡ ${t('查关卡最优 / 对比', 'Stage Optimal Solver', 'Tra bộ tối ưu')}
+          </button>
+        `
+      : isExplore
+      ? `
+        <div class="filh-btn-row">
+          <button class="filh-btn filh-btn-primary" data-action="scan-explore" ${!state.ready ? 'disabled' : ''}>
+            ${
+              state.exploreScanActive
+                ? `🔄 ${t('刷新扫页角标', 'Re-scan Badges', 'Quét lại trang')}`
+                : `🔍 ${t('扫描本页涨分', 'Scan Page', 'Quét trang này')}`
+            }
+          </button>
+          ${
+            state.exploreScanActive
+              ? `<button class="filh-btn filh-btn-secondary" data-action="clear-explore-badges" style="flex:0 0 auto;">✕</button>`
+              : `<button class="filh-btn filh-btn-secondary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ ${t('查关卡最优', 'Stage Best', 'Tra điểm ải')}</button>`
+          }
+        </div>
+      `
+      : `
+        <div class="filh-btn-row">
+          <button class="filh-btn filh-btn-primary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ ${t('算最优搭配', 'Best Outfit', 'Phối đồ tối ưu')}</button>
+          ${
+            isHome
+              ? `<button class="filh-btn filh-btn-secondary" data-action="annotate-candidates" ${!state.ready ? 'disabled' : ''}>📊 ${t('标候选差值', 'Score Deltas', 'Chênh lệch điểm')}</button>`
+              : `<button class="filh-btn filh-btn-secondary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ ${t('查关卡最优', 'Stage Best', 'Tra điểm ải')}</button>`
+          }
+        </div>
+      `;
+
     toolbarEl.innerHTML = `
-      <div class="filh-toolbar-header" data-action="toggle-collapse">
+      <div class="filh-toolbar-header" title="${escapeHtml(
+        t('按住标题栏拖动可贴靠左右边缘', 'Drag header to snap left or right edge', 'Kéo tiêu đề để dính cạnh trái hoặc phải')
+      )}">
         <div class="filh-toolbar-title">
           <span>✨ ${t('怦然助手', 'FiL Helper', 'Trợ Lý Tủ Đồ')}</span>
         </div>
-        <span>${state.settings.collapsed ? '▲' : '▼'}</span>
+        <button type="button" class="filh-toolbar-close-btn" data-action="toggle-collapse" title="${escapeHtml(
+          t('收起为边缘悬浮球', 'Collapse to edge button', 'Thu gọn thành nút nổi')
+        )}">—</button>
       </div>
       <div class="filh-toolbar-body">
         <div class="filh-status-row">
@@ -415,18 +693,7 @@
           )}">🔄</button>
         </div>
 
-        <div class="filh-btn-row">
-          ${
-            isExplore
-              ? `<button class="filh-btn filh-btn-primary" data-action="scan-explore" ${!state.ready ? 'disabled' : ''}>🔍 ${t('扫描本页涨分', 'Scan Page', 'Quét trang này')}</button>`
-              : `<button class="filh-btn filh-btn-primary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ ${t('算最优搭配', 'Best Outfit', 'Phối đồ tối ưu')}</button>`
-          }
-          ${
-            isHome
-              ? `<button class="filh-btn filh-btn-secondary" data-action="annotate-candidates" ${!state.ready ? 'disabled' : ''}>📊 ${t('标候选差值', 'Score Deltas', 'Chênh lệch điểm')}</button>`
-              : `<button class="filh-btn filh-btn-secondary" data-action="open-optimizer" ${!state.ready ? 'disabled' : ''}>⚡ ${t('查关卡最优', 'Stage Best', 'Tra điểm ải')}</button>`
-          }
-        </div>
+        ${primaryActionRow}
 
         <button class="filh-btn filh-btn-secondary" style="width:100%;" data-action="open-progress" ${!state.ready ? 'disabled' : ''}>
           📋 ${t('约会三星进度', '3★ Stage Progress', 'Tiến độ 3★ Ải')}${
@@ -477,12 +744,6 @@
           <input type="checkbox" data-action="toggle-readonly" ${state.settings.readOnly ? 'checked' : ''} />
         </label>
 
-        ${
-          state.lastScanSummary && isExplore
-            ? `<div class="filh-scan-summary">${escapeHtml(state.lastScanSummary)}</div>`
-            : ''
-        }
-
         <a class="filh-support-link" href="https://buymeacoffee.com/console.log.itsestee" target="_blank" rel="noopener noreferrer" title="${escapeHtml(
           t('觉得好用可以请作者喝杯咖啡，感谢支持！', 'Enjoying this helper? Buy me a coffee!', 'Thấy hữu ích? Ủng hộ tác giả ly cà phê nhé!')
         )}">
@@ -491,11 +752,15 @@
       </div>
     `;
 
-    toolbarEl.querySelector('[data-action="toggle-collapse"]').onclick = () => {
-      state.settings.collapsed = !state.settings.collapsed;
-      Api.saveSettings(state.settings);
-      renderToolbar();
-    };
+    const collapseBtn = toolbarEl.querySelector('[data-action="toggle-collapse"]');
+    if (collapseBtn) {
+      collapseBtn.onclick = (e) => {
+        e.stopPropagation();
+        state.settings.collapsed = true;
+        Api.saveSettings(state.settings);
+        renderToolbar();
+      };
+    }
 
     const refreshBtn = toolbarEl.querySelector('[data-action="refresh"]');
     if (refreshBtn) {
@@ -506,7 +771,20 @@
 
     const scanBtn = toolbarEl.querySelector('[data-action="scan-explore"]');
     if (scanBtn) {
-      scanBtn.onclick = () => scanExplorePage();
+      scanBtn.onclick = () => {
+        state.exploreScanActive = true;
+        scanExplorePage(true);
+      };
+    }
+
+    const clearBadgesBtn = toolbarEl.querySelector('[data-action="clear-explore-badges"]');
+    if (clearBadgesBtn) {
+      clearBadgesBtn.onclick = () => {
+        state.exploreScanActive = false;
+        state.lastScanSummary = '';
+        document.querySelectorAll('.filh-card-badge').forEach((el) => el.remove());
+        renderToolbar();
+      };
     }
 
     const optBtn = toolbarEl.querySelector('[data-action="open-optimizer"]');
@@ -542,8 +820,8 @@
       filterSel.onchange = (e) => {
         state.settings.scanFilter = e.target.value;
         Api.saveSettings(state.settings);
-        if (document.querySelector('.filh-card-badge')) {
-          scanExplorePage();
+        if (state.exploreScanActive || document.querySelector('.filh-card-badge')) {
+          scanExplorePage(false);
         }
       };
     }
@@ -558,32 +836,149 @@
             ? t('🔒 已开启只读安全模式（不会发送任何修改衣柜请求）', '🔒 Read-only mode ON (no wardrobe writes)', '🔒 Đã bật chế độ chỉ đọc (không sửa tủ đồ)')
             : t('✅ 已开启快捷入库按钮（仅手动点击触发）', '✅ Quick Add/Remove wardrobe buttons enabled', '✅ Đã bật nút thêm/xóa nhanh tủ đồ')
         );
-        if (document.querySelector('.filh-card-badge')) {
-          scanExplorePage();
+        if (state.settings.readOnly) {
+          document.querySelectorAll('.filh-card-quickbtn').forEach((el) => el.remove());
+        }
+        if (state.exploreScanActive || document.querySelector('.filh-card-badge')) {
+          scanExplorePage(false);
+        } else if (isV2Site() && location.pathname.startsWith('/explore')) {
+          badgeNewVirtualizedCards();
         }
         refreshOpenModalPanel();
       };
     }
+
+    applyToolbarPosition(false);
   }
 
-  // ==================== /explore Batch Page Scanner ====================
+  // ==================== /explore Batch Page Scanner (v1 + v2 Virtualized) ====================
 
-  function scanExplorePage() {
-    if (!state.ready || !state.evaluator) return;
-    const cards = document.querySelectorAll('.selected-outfit .outfit-item');
-    if (cards.length === 0) {
-      showToast(
-        t(
-          '当前页面没有检测到服饰卡片，请切换到图鉴分类页',
-          'No outfit cards found on this page.',
-          'Không tìm thấy thẻ trang phục nào trên trang này.'
-        )
+  function isMiniV2Card(card) {
+    if (!card) return false;
+    const w = card.offsetWidth || card.getBoundingClientRect().width || 0;
+    return w > 0 && w < 76;
+  }
+
+  function createUpgradeBadgeForItem(dressid, isV2, isMini = false) {
+    const filter = state.settings.scanFilter;
+    const summary = state.evaluator.evaluateItemSummary(dressid);
+    if (!summary) return null;
+
+    const realFw = summary.maxFwDelta;
+    const realDating = summary.maxDatingStageDelta;
+    const selfPure = summary.ownPureDelta > 0 ? summary.ownPureDelta : 0;
+    const selfLabel = summary.ownLabelDelta > 0 ? summary.ownLabelDelta : 0;
+
+    const showFw = filter !== 'dating' && realFw > 0;
+    const showDating = filter !== 'fw' && realDating > 0;
+    const showSelfBonus =
+      (filter !== 'dating' && selfPure > 0) || (filter !== 'fw' && selfLabel > 0);
+
+    const badge = document.createElement('div');
+    badge.className = isMini
+      ? 'filh-card-badge filh-v2-badge filh-mini-dot'
+      : isV2
+      ? 'filh-card-badge filh-v2-badge'
+      : 'filh-card-badge';
+    badge.dataset.dressid = String(dressid);
+    badge.dataset.mini = isMini ? '1' : '0';
+
+    let kind = 'skip';
+    if (showFw && showDating) {
+      kind = 'both';
+      badge.classList.add('both');
+      badge.textContent = isMini ? '' : t('双涨', 'Both+', 'Tăng kép');
+      badge.title = t(
+        `时装周 +${realFw} / 约会关卡 +${realDating}`,
+        `Fashion Show +${realFw} / Dating +${realDating}`,
+        `Tuần Lễ TT +${realFw} / Ải +${realDating}`
       );
+    } else if (showFw) {
+      kind = 'fw';
+      badge.classList.add('fw');
+      badge.textContent = isMini ? '' : t('时装周', 'FW+', 'Tuần Lễ+');
+      badge.title = t(`时装周最高 +${realFw}`, `Fashion Show max +${realFw}`, `Tuần Lễ Thời Trang tối đa +${realFw}`);
+    } else if (showDating) {
+      kind = 'dating';
+      badge.classList.add('dating');
+      badge.textContent = isMini ? '' : t('约会', 'Date+', 'Ải+');
+      badge.title = t(`约会关卡最高 +${realDating}`, `Dating stage max +${realDating}`, `Ải cốt truyện tối đa +${realDating}`);
+    } else if (showSelfBonus) {
+      kind = 'bonus';
+      badge.classList.add('bonus');
+      badge.textContent = isMini ? '' : t('加分', 'Tag+', 'Cộng điểm');
+      const tipParts = [];
+      if (selfPure > 0) tipParts.push(t(`自身纯风格 +${selfPure}`, `Own styles +${selfPure}`, `Kiểu dáng riêng +${selfPure}`));
+      if (selfLabel > 0) tipParts.push(t(`自身风格+标签 +${selfLabel}`, `Own styles+labels +${selfLabel}`, `Kiểu dáng+Nhãn riêng +${selfLabel}`));
+      badge.title = t(
+        `现有主题/关卡无涨分，但${tipParts.join('、')}`,
+        `No stage upgrade, but ${tipParts.join(', ')}`,
+        `Chưa tăng điểm ải hiện có, nhưng ${tipParts.join(', ')}`
+      );
+    } else {
+      badge.classList.add('skip');
+      badge.textContent = isMini ? '' : t('已有平替', 'Skip', 'Bỏ qua');
+      badge.title = t('未拥有（已有平替，可省钱）', 'Unowned (Skip — already covered)', 'Chưa sở hữu (Bỏ qua)');
+    }
+
+    return { badge, kind, realFw, realDating };
+  }
+
+  function createQuickWardrobeBtn(dressid, owned, v2) {
+    // On v2, parent card is a <button>, so use <span role="button"> to avoid invalid nested <button>
+    const qbtn = document.createElement(v2 ? 'span' : 'button');
+    if (v2) {
+      qbtn.setAttribute('role', 'button');
+      qbtn.setAttribute('tabindex', '0');
+    }
+    qbtn.className = `filh-card-quickbtn ${v2 ? 'filh-v2-quickbtn ' : ''}${owned ? 'owned' : 'add'}`;
+    qbtn.dataset.dressid = String(dressid);
+    qbtn.dataset.owned = owned ? '1' : '0';
+    qbtn.textContent = owned ? '✓' : '+';
+    qbtn.title = owned
+      ? t('已在衣柜（点击移出）', 'In wardrobe (click to remove)', 'Đã có trong tủ (nhấn để xóa)')
+      : t('一键加入我的衣柜', 'Add to My Wardrobe', 'Thêm vào Tủ quần áo của tôi');
+    const swallow = (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+    };
+    if (v2) {
+      qbtn.addEventListener('pointerdown', swallow);
+      qbtn.addEventListener('mousedown', swallow);
+      qbtn.addEventListener('mouseup', swallow);
+    }
+    qbtn.onclick = async (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (qbtn.dataset.busy === '1') return;
+      await handleWardrobeToggle(dressid, qbtn);
+    };
+    return qbtn;
+  }
+
+  function scanExplorePage(notifyEmpty = true) {
+    if (!state.ready || !state.evaluator) return;
+    const v2 = isV2Site();
+    const cards = v2
+      ? Array.from(document.querySelectorAll('main button[data-item], section button[data-item], article button[data-item]')).filter(
+          (el) => !el.closest('dialog')
+        )
+      : Array.from(document.querySelectorAll('.selected-outfit .outfit-item'));
+
+    if (cards.length === 0) {
+      if (notifyEmpty) {
+        showToast(
+          t(
+            '当前页面没有检测到服饰卡片，请切换到图鉴分类页',
+            'No outfit cards found on this page.',
+            'Không tìm thấy thẻ trang phục nào trên trang này.'
+          )
+        );
+      }
       return;
     }
 
     const t0 = performance.now();
-    const filter = state.settings.scanFilter;
     let totalUnowned = 0;
     let worthCount = 0;
     let bonusCount = 0;
@@ -594,94 +989,103 @@
       const dressid = extractDressIdFromElement(card);
       if (!dressid) return;
 
+      const isMini = v2 && isMiniV2Card(card);
+      const picTarget = v2
+        ? card.querySelector('.tile .picture') || card.querySelector('.picture') || card
+        : card;
       card.querySelectorAll('.filh-card-badge, .filh-card-quickbtn').forEach((el) => el.remove());
 
       const owned = state.ownedIds.has(dressid);
 
+      if (v2) {
+        if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
+        if (picTarget && getComputedStyle(picTarget).position === 'static') {
+          picTarget.style.position = 'relative';
+        }
+      }
+
+      // Quick + button:
+      // - On v1: show + / ✓ on all cards when not Read-Only
+      // - On v2: show + only on full-size unowned cards (skip tiny collapsed suit thumbnails & skip redundant ✓ on owned cards since v2 shows its own hanger icon)
       if (!state.settings.readOnly && state.loggedIn) {
-        const qbtn = document.createElement('button');
-        qbtn.className = `filh-card-quickbtn ${owned ? 'owned' : 'add'}`;
-        qbtn.textContent = owned ? '✓' : '+';
-        qbtn.title = owned
-          ? t('已在衣柜（点击移出）', 'In wardrobe (click to remove)', 'Đã có trong tủ (nhấn để xóa)')
-          : t('一键加入我的衣柜', 'Add to My Wardrobe', 'Thêm vào Tủ quần áo của tôi');
-        qbtn.onclick = async (e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          await handleWardrobeToggle(dressid, qbtn);
-        };
-        card.appendChild(qbtn);
+        if (!v2 || (!owned && !isMini)) {
+          picTarget.appendChild(createQuickWardrobeBtn(dressid, owned, v2));
+        }
       }
 
       if (owned) return;
       totalUnowned++;
 
-      const summary = state.evaluator.evaluateItemSummary(dressid);
-      if (!summary) return;
+      const built = createUpgradeBadgeForItem(dressid, v2, isMini);
+      if (!built) return;
+      if (built.realFw > 0) fwWorthCount++;
+      if (built.realDating > 0) datingWorthCount++;
+      if (built.kind === 'both' || built.kind === 'fw' || built.kind === 'dating') worthCount++;
+      else if (built.kind === 'bonus') bonusCount++;
 
-      const realFw = summary.maxFwDelta;
-      const realDating = summary.maxDatingStageDelta;
-      const selfPure = summary.ownPureDelta > 0 ? summary.ownPureDelta : 0;
-      const selfLabel = summary.ownLabelDelta > 0 ? summary.ownLabelDelta : 0;
-
-      const showFw = filter !== 'dating' && realFw > 0;
-      const showDating = filter !== 'fw' && realDating > 0;
-      const showSelfBonus =
-        (filter !== 'dating' && selfPure > 0) || (filter !== 'fw' && selfLabel > 0);
-
-      if (realFw > 0) fwWorthCount++;
-      if (realDating > 0) datingWorthCount++;
-
-      const badge = document.createElement('div');
-      badge.className = 'filh-card-badge';
-
-      if (showFw && showDating) {
-        worthCount++;
-        badge.classList.add('both');
-        badge.textContent = t('双涨', 'Both+', 'Tăng kép');
-        badge.title = t(
-          `时装周 +${realFw} / 约会关卡 +${realDating}`,
-          `Fashion Show +${realFw} / Dating +${realDating}`,
-          `Tuần Lễ TT +${realFw} / Ải +${realDating}`
-        );
-      } else if (showFw) {
-        worthCount++;
-        badge.classList.add('fw');
-        badge.textContent = t('时装周', 'FW+', 'Tuần Lễ+');
-        badge.title = t(`时装周最高 +${realFw}`, `Fashion Show max +${realFw}`, `Tuần Lễ Thời Trang tối đa +${realFw}`);
-      } else if (showDating) {
-        worthCount++;
-        badge.classList.add('dating');
-        badge.textContent = t('约会', 'Date+', 'Ải+');
-        badge.title = t(`约会关卡最高 +${realDating}`, `Dating stage max +${realDating}`, `Ải cốt truyện tối đa +${realDating}`);
-      } else if (showSelfBonus) {
-        bonusCount++;
-        badge.classList.add('bonus');
-        badge.textContent = t('加分', 'Tag+', 'Cộng điểm');
-        const tipParts = [];
-        if (selfPure > 0) tipParts.push(t(`自身纯风格 +${selfPure}`, `Own styles +${selfPure}`, `Kiểu dáng riêng +${selfPure}`));
-        if (selfLabel > 0) tipParts.push(t(`自身风格+标签 +${selfLabel}`, `Own styles+labels +${selfLabel}`, `Kiểu dáng+Nhãn riêng +${selfLabel}`));
-        badge.title = t(
-          `现有主题/关卡无涨分，但${tipParts.join('、')}`,
-          `No stage upgrade, but ${tipParts.join(', ')}`,
-          `Chưa tăng điểm ải hiện có, nhưng ${tipParts.join(', ')}`
-        );
-      } else {
-        badge.classList.add('skip');
-        badge.textContent = t('已有平替', 'Skip', 'Bỏ qua');
-      }
-
-      card.appendChild(badge);
+      card.appendChild(built.badge);
     });
 
-    const elapsed = Math.round(performance.now() - t0);
-    const skipCount = totalUnowned - worthCount - bonusCount;
-    state.lastScanSummary = t(
-      `已扫描 ${totalUnowned} 件未拥有（${elapsed}ms）：实战涨分 ${worthCount} 件（时装周 ${fwWorthCount} / 约会 ${datingWorthCount}），仅自身加分 ${bonusCount} 件，已有平替 ${skipCount} 件`,
-      `Scanned ${totalUnowned} unowned (${elapsed}ms): ${worthCount} stage upgrades (FW ${fwWorthCount} / Date ${datingWorthCount}), ${bonusCount} Tag+, ${skipCount} Skip`,
-      `Đã quét ${totalUnowned} món chưa sở hữu (${elapsed}ms): ${worthCount} món tăng điểm (TLTT ${fwWorthCount} / Ải ${datingWorthCount}), ${bonusCount} Cộng điểm, ${skipCount} Bỏ qua`
-    );
     renderToolbar();
+  }
+
+  /**
+   * Incrementally attach quick +/✓ buttons and (when scanning) upgrade badges on /explore cards (both v1 & v2).
+   */
+  function badgeNewVirtualizedCards() {
+    if (!state.ready || !state.evaluator) return;
+    if (!location.pathname.startsWith('/explore')) return;
+    const v2 = isV2Site();
+    const cards = v2
+      ? document.querySelectorAll('main button[data-item], section button[data-item], article button[data-item]')
+      : document.querySelectorAll('.selected-outfit .outfit-item');
+    const showQuick = !state.settings.readOnly && state.loggedIn;
+
+    cards.forEach((card) => {
+      if (v2 && card.closest('dialog')) return;
+      const dressid = extractDressIdFromElement(card);
+      if (!dressid) return;
+      const isMini = v2 && isMiniV2Card(card);
+      const picTarget = v2
+        ? card.querySelector('.tile .picture') || card.querySelector('.picture') || card
+        : card;
+      const owned = state.ownedIds.has(dressid);
+
+      const wantQuickBtn = showQuick && (!v2 || (!owned && !isMini));
+      if (wantQuickBtn) {
+        const existingBtn = card.querySelector('.filh-card-quickbtn');
+        if (
+          !existingBtn ||
+          existingBtn.dataset.dressid !== String(dressid) ||
+          existingBtn.dataset.owned !== (owned ? '1' : '0')
+        ) {
+          if (existingBtn) existingBtn.remove();
+          if (v2 && picTarget && getComputedStyle(picTarget).position === 'static') {
+            picTarget.style.position = 'relative';
+          }
+          picTarget.appendChild(createQuickWardrobeBtn(dressid, owned, v2));
+        }
+      } else {
+        card.querySelectorAll('.filh-card-quickbtn').forEach((el) => el.remove());
+      }
+
+      if (!state.exploreScanActive) return;
+      const existing = card.querySelector('.filh-card-badge');
+      if (owned) {
+        if (existing) existing.remove();
+        return;
+      }
+      if (existing && existing.dataset.dressid === String(dressid) && existing.dataset.mini === (isMini ? '1' : '0')) {
+        return;
+      }
+      if (existing) existing.remove();
+      const built = createUpgradeBadgeForItem(dressid, v2, isMini);
+      if (!built) return;
+      if (v2 && getComputedStyle(card).position === 'static') {
+        card.style.position = 'relative';
+      }
+      card.appendChild(built.badge);
+    });
   }
 
   // ==================== Detail Modal Decision Panel ====================
@@ -1031,30 +1435,33 @@
       datingTabHtml += `</div>`;
     }
 
-    // Wardrobe Action button (Mode B)
+    // Wardrobe Action button (v1 legacy site only; v2 new site has native Add/Remove Wardrobe right below!)
+    const v2 = isV2Site();
     let actionHtml = '';
-    if (!state.loggedIn) {
-      actionHtml = `<span style="font-size:11.5px;color:#7c6d96;">${t(
-        '登录后可使用一键加入衣柜与个人对比',
-        'Sign in to compare with your wardrobe & quick-add items',
-        'Đăng nhập để so sánh với tủ đồ & thêm nhanh trang phục'
-      )}</span>`;
-    } else if (state.settings.readOnly) {
-      actionHtml = `<span style="font-size:11.5px;color:#6b7280;">🔒 ${t(
-        '只读安全模式已开启（不发送任何修改请求）',
-        'Read-only mode is ON (no wardrobe writes)',
-        'Chế độ chỉ đọc đang bật (không sửa tủ đồ)'
-      )}</span>`;
-    } else if (owned) {
-      actionHtml = `
-        <span style="font-size:12px;color:#15803d;font-weight:600;">✓ ${t('已在你的衣柜中', 'In My Wardrobe', 'Đã có trong tủ đồ')}</span>
-        <button class="filh-btn filh-btn-danger-outline" data-action="modal-wardrobe-toggle">${t('移出衣柜', 'Remove', 'Xóa khỏi tủ')}</button>
-      `;
-    } else {
-      actionHtml = `
-        <span style="font-size:12px;color:#5b4c73;">${t('买完顺手点一下直接入库：', 'Bought it? Quick-save to wardrobe:', 'Đã mua? Lưu nhanh vào tủ đồ:')}</span>
-        <button class="filh-btn filh-btn-success" data-action="modal-wardrobe-toggle">➕ ${t('加入我的衣柜', 'Add to Wardrobe', 'Thêm vào tủ đồ')}</button>
-      `;
+    if (!v2) {
+      if (!state.loggedIn) {
+        actionHtml = `<span style="font-size:11.5px;color:#7c6d96;">${t(
+          '登录后可使用一键加入衣柜与个人对比',
+          'Sign in to compare with your wardrobe & quick-add items',
+          'Đăng nhập để so sánh với tủ đồ & thêm nhanh trang phục'
+        )}</span>`;
+      } else if (state.settings.readOnly) {
+        actionHtml = `<span style="font-size:11.5px;color:#6b7280;">🔒 ${t(
+          '只读安全模式已开启（不发送任何修改请求）',
+          'Read-only mode is ON (no wardrobe writes)',
+          'Chế độ chỉ đọc đang bật (không sửa tủ đồ)'
+        )}</span>`;
+      } else if (owned) {
+        actionHtml = `
+          <span style="font-size:12px;color:#15803d;font-weight:600;">✓ ${t('已在你的衣柜中', 'In My Wardrobe', 'Đã có trong tủ đồ')}</span>
+          <button class="filh-btn filh-btn-danger-outline" data-action="modal-wardrobe-toggle">${t('移出衣柜', 'Remove', 'Xóa khỏi tủ')}</button>
+        `;
+      } else {
+        actionHtml = `
+          <span style="font-size:12px;color:#5b4c73;">${t('买完顺手点一下直接入库：', 'Bought it? Quick-save to wardrobe:', 'Đã mua? Lưu nhanh vào tủ đồ:')}</span>
+          <button class="filh-btn filh-btn-success" data-action="modal-wardrobe-toggle">➕ ${t('加入我的衣柜', 'Add to Wardrobe', 'Thêm vào tủ đồ')}</button>
+        `;
+      }
     }
 
     panel.innerHTML = `
@@ -1079,7 +1486,7 @@
         ${datingTabHtml}
       </div>
 
-      <div class="filh-modal-actions">${actionHtml}</div>
+      ${actionHtml ? `<div class="filh-modal-actions">${actionHtml}</div>` : ''}
     `;
 
     panel.querySelectorAll('.filh-tab').forEach((btn) => {
@@ -1135,20 +1542,43 @@
       };
     }
 
-    const closeBtn = getwayBox.querySelector('button.close');
-    if (closeBtn) {
-      getwayBox.insertBefore(panel, closeBtn);
+    if (isV2Site()) {
+      const tagsEl = getwayBox.querySelector('.tags');
+      if (tagsEl && tagsEl.parentNode === getwayBox) {
+        tagsEl.insertAdjacentElement('afterend', panel);
+      } else {
+        getwayBox.insertBefore(panel, getwayBox.firstChild);
+      }
     } else {
-      getwayBox.appendChild(panel);
+      const closeBtn = getwayBox.querySelector('button.close');
+      if (closeBtn) {
+        getwayBox.insertBefore(panel, closeBtn);
+      } else {
+        getwayBox.appendChild(panel);
+      }
     }
   }
 
-  function refreshOpenModalPanel() {
+  function findOpenModalContainer() {
+    if (isV2Site()) {
+      const dialog = document.querySelector('dialog[open]:not(.filh-native-dialog)');
+      if (!dialog) return null;
+      const body = dialog.querySelector('div.sheet > div.body') || dialog.querySelector('.body');
+      const dressid = extractV2DialogDressId(dialog);
+      if (!body || !dressid) return null;
+      return { container: body, dressid };
+    }
     const getwayBox = document.querySelector('[role="dialog"] .getway-box');
-    if (!getwayBox) return;
+    if (!getwayBox) return null;
     const dressid = extractDressIdFromElement(getwayBox);
-    if (dressid) {
-      renderModalDecisionPanel(getwayBox, dressid);
+    if (!dressid) return null;
+    return { container: getwayBox, dressid };
+  }
+
+  function refreshOpenModalPanel() {
+    const target = findOpenModalContainer();
+    if (target) {
+      renderModalDecisionPanel(target.container, target.dressid);
     }
   }
 
@@ -1159,6 +1589,7 @@
     const action = isOwned ? 'remove' : 'add';
     const prevText = btnEl.textContent;
     btnEl.disabled = true;
+    btnEl.dataset.busy = '1';
     btnEl.classList.add('busy');
     if (btnEl.classList.contains('filh-card-quickbtn')) {
       btnEl.textContent = '…';
@@ -1170,7 +1601,8 @@
     }
 
     try {
-      const res = await Api.mutateWardrobe(action, dressid, state.settings);
+      const v2 = isV2Site();
+      const res = await Api.mutateWardrobe(action, dressid, state.settings, v2 ? 'v2' : 'v1');
       state.ownedIds = res.ownedIds;
       state.evaluator.setWardrobe(state.ownedIds);
       recomputeClearedIds();
@@ -1196,14 +1628,20 @@
       );
       renderToolbar();
 
-      document.querySelectorAll('.selected-outfit .outfit-item').forEach((card) => {
-        if (extractDressIdFromElement(card) === Number(dressid)) {
-          card.classList.toggle('owned', nowOwned);
-        }
-      });
+      if (v2) {
+        badgeNewVirtualizedCards();
+      } else {
+        document.querySelectorAll('.selected-outfit .outfit-item').forEach((card) => {
+          if (extractDressIdFromElement(card) === Number(dressid)) {
+            card.classList.toggle('owned', nowOwned);
+          }
+        });
+      }
 
-      if (document.querySelector('.filh-card-badge')) {
-        scanExplorePage();
+      if (state.exploreScanActive || document.querySelector('.filh-card-badge')) {
+        scanExplorePage(false);
+      } else if (location.pathname.startsWith('/explore')) {
+        badgeNewVirtualizedCards();
       }
       refreshOpenModalPanel();
       if (typeof state.rerenderProgressDrawer === 'function') {
@@ -1213,6 +1651,7 @@
       showToast('❌ ' + (err.message || t('操作失败', 'Update failed', 'Thao tác thất bại')));
       btnEl.textContent = prevText;
       btnEl.disabled = false;
+      btnEl.dataset.busy = '0';
       btnEl.classList.remove('busy');
     }
   }
@@ -1311,8 +1750,11 @@
     let selectedDlId = opts.dlId || null;
     let onlyLabeledDating = false;
 
-    let compareCandidate = opts.compareCandidate || null;
-    let viewVariant = 'baseline';
+    let compareCandidate =
+      opts.compareCandidate && !state.ownedIds.has(Number(opts.compareCandidate.dressid))
+        ? opts.compareCandidate
+        : null;
+    let viewVariant = compareCandidate ? 'withCand' : 'baseline';
 
     let activeStyles = [];
     let activeLabels = [];
@@ -1366,20 +1808,16 @@
         .sort((a, b) => a.mapid - b.mapid || a.stageid - b.stageid);
     }
 
-    const backdrop = document.createElement('div');
-    backdrop.className = 'filh-drawer-backdrop filh-optimal-backdrop';
-    function closeDrawer() {
+    const dlg = createDrawerBackdrop('filh-optimal-backdrop', () => {
       state.rerenderOptimalDrawer = null;
-      backdrop.remove();
-    }
-    backdrop.onclick = (e) => {
-      if (e.target === backdrop) closeDrawer();
-    };
+    });
+    const backdrop = dlg.backdrop;
+    const closeDrawer = dlg.close;
 
     const drawer = document.createElement('div');
     drawer.className = 'filh-drawer';
     backdrop.appendChild(drawer);
-    document.body.appendChild(backdrop);
+    dlg.open();
 
     function renderDrawerContent() {
       if (!backdrop.isConnected) {
@@ -1394,33 +1832,6 @@
       const showingWithCand = Boolean(candEval && viewVariant === 'withCand');
       const displayOutfit = showingWithCand ? candEval.withOutfit : ctx.baselineOutfit;
       const displayScore = showingWithCand ? candEval.withScore : ctx.baselineScore.display;
-
-      let bestFullDressRaw = -1;
-      let bestFullDressIdx = 0;
-      let bestFullTBRaw = -1;
-      let bestFullTBIdx = 0;
-      for (let si = 0; si < ctx.subsets.length; si++) {
-        const dVal = ctx.nonBodySum[si] + ctx.bestSlotVal.dress[si];
-        if (dVal > bestFullDressRaw) {
-          bestFullDressRaw = dVal;
-          bestFullDressIdx = si;
-        }
-        const tbVal = ctx.nonBodySum[si] + ctx.bestSlotVal.top[si] + ctx.bestSlotVal.bottom[si];
-        if (tbVal > bestFullTBRaw) {
-          bestFullTBRaw = tbVal;
-          bestFullTBIdx = si;
-        }
-      }
-      const fullDressScore = Optimizer.computeCombinedScore(
-        Object.values(ctx.reconstructOutfit(bestFullDressIdx, 'dress')),
-        activeStyles,
-        activeLabels
-      ).display;
-      const fullTBScore = Optimizer.computeCombinedScore(
-        Object.values(ctx.reconstructOutfit(bestFullTBIdx, 'tb')),
-        activeStyles,
-        activeLabels
-      ).display;
 
       const activeTitle = computeActiveTitle();
       const stylesStr = activeStyles.map(getStyleName).join(' + ') || t('无', 'None', 'Không có');
@@ -1519,7 +1930,8 @@
         `
         : '';
 
-      const slotCardsHtml = Optimizer.SLOTS.filter((s) => displayOutfit[s])
+      const slotCardsHtml = [...Optimizer.SLOTS, 'pose']
+        .filter((s) => displayOutfit[s])
         .map((s) => {
           const it = displayOutfit[s];
           const single = Optimizer.computeSingleItemScore(it, activeStyles, activeLabels).display;
@@ -1531,11 +1943,18 @@
               ? t(' · ✨新衣', ' · ✨New', ' · ✨Mới')
               : t(' · 🔄联动', ' · 🔄Synergy', ' · 🔄Đổi phối')
             : '';
+          let subMeta = `${escapeHtml(I18n.getSlotName(s))} · ${t('单件', 'Item', 'Đơn')} ${single}`;
+          if (s === 'pose' && Array.isArray(it.poseMeta)) {
+            const mult = Optimizer.getPoseMultiplier
+              ? Math.round((Optimizer.getPoseMultiplier(it, activeStyles, activeLabels) - 1) * 100)
+              : Number(it.poseMeta[0]) || 0;
+            subMeta = `${escapeHtml(I18n.getSlotName(s))} · +${mult}%${single > 0 ? ` (+${single})` : ''}`;
+          }
           return `
             <div class="filh-slot-item ${isChanged ? 'filh-changed' : ''}">
-              <img src="./outfits/${it.dressid}.png" alt="" />
+              <img src="/outfits/${it.dressid}.png" alt="" />
               <div class="filh-slot-meta">
-                <div class="filh-slot-type">${escapeHtml(I18n.getSlotName(s))} · ${t('单件', 'Item', 'Đơn')} ${single}${changedTag}</div>
+                <div class="filh-slot-type">${subMeta}${changedTag}</div>
                 <div class="filh-slot-name" title="${escapeHtml(getItemName(it.dressid))}">${escapeHtml(
                   getItemName(it.dressid)
                 )}</div>
@@ -1596,9 +2015,17 @@
 
           ${compareTabsHtml}
 
-          <div class="filh-verdict owned" style="margin-bottom:0;">
+          <div class="filh-verdict ${showingWithCand ? 'buy' : 'owned'}" style="margin-bottom:0;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-              <span>${escapeHtml(activeTitle)}</span>
+              <span>${escapeHtml(activeTitle)}${
+                showingWithCand && compareCandidate
+                  ? ` <span class="filh-chip green" style="margin-left:4px;">✨ ${t(
+                      `含未拥有试穿${escapeHtml(quoteItem(compareCandidate.dressid))}`,
+                      `Preview with unowned ${escapeHtml(quoteItem(compareCandidate.dressid))}`,
+                      `Thử món chưa sở hữu ${escapeHtml(quoteItem(compareCandidate.dressid))}`
+                    )}</span>`
+                  : ''
+              }</span>
               <span style="font-size:17px;">${
                 showingWithCand
                   ? t('试穿综合分', 'Preview Score', 'Điểm thử đồ')
@@ -1614,39 +2041,6 @@
             </div>
             ${drawerStarHtml}
           </div>
-
-          ${
-            !showingWithCand
-              ? `
-            <div class="filh-body-box" style="margin-bottom:0;">
-              <b>👗 ${t(
-                '你当前衣柜「连身装」 vs 「上衣 + 下装」整套最终总分对比：',
-                'Full 13-Slot Comparison: Dress vs Top + Bottom:',
-                'So sánh Điểm tổng hợp 13 món: Đầm vs Áo + Quần váy:'
-              )}</b><br/>
-              • ${t('穿连身装方案整套最高：', 'Best full outfit with Dress: ', 'Mặc Đầm tối đa: ')}<b>${fullDressScore.toLocaleString()}</b>${t(
-                ` 分（连身装单件最高 ${ctx.bestDressScore.display}）`,
-                ` (best Dress piece: ${ctx.bestDressScore.display})`,
-                ` (Đầm lẻ cao nhất: ${ctx.bestDressScore.display})`
-              )}<br/>
-              • ${t('穿上下装方案整套最高：', 'Best full outfit with Top+Bottom: ', 'Mặc Áo+Quần váy tối đa: ')}<b>${fullTBScore.toLocaleString()}</b>${t(
-                ` 分（上下装两件最优组合 ${ctx.bestPairScore.display}）`,
-                ` (best Top+Bottom pair: ${ctx.bestPairScore.display})`,
-                ` (cặp Áo+Quần váy tối ưu: ${ctx.bestPairScore.display})`
-              )}<br/>
-              👉 ${t('推荐：', 'Best choice: ', 'Gợi ý: ')}<b>${
-                fullDressScore >= fullTBScore
-                  ? t('穿连身装', 'Wear Dress', 'Mặc Đầm')
-                  : t('穿上下装', 'Wear Top + Bottom', 'Mặc Áo + Quần váy')
-              }</b>${t(
-                `（领先 ${Math.abs(fullDressScore - fullTBScore)} 分）`,
-                ` (+${Math.abs(fullDressScore - fullTBScore)} ahead)`,
-                ` (hơn +${Math.abs(fullDressScore - fullTBScore)} điểm)`
-              )}
-            </div>
-          `
-              : ''
-          }
 
           ${
             state.ownedIds.size === 0
@@ -1666,6 +2060,7 @@
       if (catSel) {
         catSel.onchange = (e) => {
           const val = e.target.value;
+          compareCandidate = null;
           viewVariant = 'baseline';
           if (val === 'fs') {
             category = 'fs';
@@ -1697,6 +2092,8 @@
           const id = parseInt(e.target.value, 10);
           const fs = state.siteData.fashionShows.find((x) => x.id === id);
           if (fs) {
+            compareCandidate = null;
+            viewVariant = 'baseline';
             category = 'fs';
             selectedFsId = fs.id;
             activeStyles = fs.styles;
@@ -1709,6 +2106,8 @@
       const partnerSel = drawer.querySelector('[data-action="pick-partner"]');
       if (partnerSel) {
         partnerSel.onchange = (e) => {
+          compareCandidate = null;
+          viewVariant = 'baseline';
           selectedPartnerId = parseInt(e.target.value, 10);
           category = 'dl';
           const stages = getPartnerStages(selectedPartnerId, onlyLabeledDating);
@@ -1725,6 +2124,8 @@
       const onlyLabCheck = drawer.querySelector('[data-action="toggle-only-labeled"]');
       if (onlyLabCheck) {
         onlyLabCheck.onchange = (e) => {
+          compareCandidate = null;
+          viewVariant = 'baseline';
           onlyLabeledDating = !!e.target.checked;
           const stages = getPartnerStages(selectedPartnerId, onlyLabeledDating);
           if (stages.length > 0 && !stages.some((x) => x.id === selectedDlId)) {
@@ -1743,6 +2144,8 @@
           const id = parseInt(e.target.value, 10);
           const dl = state.siteData.datingLevels.find((x) => x.id === id);
           if (dl) {
+            compareCandidate = null;
+            viewVariant = 'baseline';
             category = 'dl';
             selectedDlId = dl.id;
             activeStyles = dl.styles;
@@ -1777,21 +2180,17 @@
     let activePartner = 400001;
     let filterMode = state.clearedIds.size > 0 ? 'uncleared' : 'all';
 
-    const backdrop = document.createElement('div');
-    backdrop.className = 'filh-drawer-backdrop filh-progress-backdrop';
-    function closeProgress() {
+    const dlg = createDrawerBackdrop('filh-progress-backdrop', () => {
       state.rerenderProgressDrawer = null;
-      backdrop.remove();
-    }
-    backdrop.onclick = (e) => {
-      if (e.target === backdrop) closeProgress();
-    };
+    });
+    const backdrop = dlg.backdrop;
+    const closeProgress = dlg.close;
 
     const drawer = document.createElement('div');
     drawer.className = 'filh-drawer';
     drawer.style.width = 'min(760px, 96vw)';
     backdrop.appendChild(drawer);
-    document.body.appendChild(backdrop);
+    dlg.open();
 
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -2157,7 +2556,7 @@
 
   async function refreshWardrobe(notify = false) {
     try {
-      const res = await Api.fetchWardrobe();
+      const res = await Api.fetchWardrobe(isV2Site() ? 'v2' : 'v1');
       state.loggedIn = res.loggedIn;
       state.ownedIds = res.ownedIds;
       state.error = res.error || null;
@@ -2175,8 +2574,10 @@
         recomputeClearedIds();
       }
       renderToolbar();
-      if (document.querySelector('.filh-card-badge')) {
-        scanExplorePage();
+      if (state.exploreScanActive || document.querySelector('.filh-card-badge')) {
+        scanExplorePage(false);
+      } else if (location.pathname.startsWith('/explore')) {
+        badgeNewVirtualizedCards();
       }
       if (typeof state.rerenderProgressDrawer === 'function') {
         state.rerenderProgressDrawer();
@@ -2203,11 +2604,16 @@
   function startObservers() {
     let modalDebounce = null;
     let candDebounce = null;
+    let v2BadgeDebounce = null;
+    let v2SyncDebounce = null;
 
     const mo = new MutationObserver((mutations) => {
       if (location.pathname !== state.currentPath) {
         state.currentPath = location.pathname;
         state.lastScanSummary = '';
+        if (!location.pathname.startsWith('/explore')) {
+          state.exploreScanActive = false;
+        }
         renderToolbar();
       }
 
@@ -2215,38 +2621,76 @@
         handleLanguageChanged();
       }
 
+      let hasDomChange = false;
       for (const m of mutations) {
-        if (m.addedNodes.length === 0) continue;
-
-        const getwayBox = document.querySelector('[role="dialog"] .getway-box');
-        if (getwayBox && !getwayBox.querySelector('.filh-modal-panel')) {
-          const did = extractDressIdFromElement(getwayBox);
-          if (did) {
-            clearTimeout(modalDebounce);
-            modalDebounce = setTimeout(() => {
-              const box = document.querySelector('[role="dialog"] .getway-box');
-              if (box && !box.querySelector('.filh-modal-panel')) {
-                renderModalDecisionPanel(box, did);
-              }
-            }, 40);
-          }
+        if (m.addedNodes.length > 0 || (m.type === 'attributes' && (m.attributeName === 'open' || m.attributeName === 'src'))) {
+          hasDomChange = true;
+          break;
         }
+      }
+      if (!hasDomChange) return;
 
-        if (
-          (location.pathname === '/' || location.pathname === '') &&
-          document.querySelector('.filh-cand-delta')
-        ) {
-          clearTimeout(candDebounce);
-          candDebounce = setTimeout(() => annotateTagExplorerCandidates(false), 180);
+      // Detect v1 or v2 item detail modal (including in-place Alternative item switches inside v2 <dialog open>)
+      const modalTarget = findOpenModalContainer();
+      if (modalTarget) {
+        const existingPanel = modalTarget.container.querySelector('.filh-modal-panel');
+        if (!existingPanel || existingPanel.dataset.dressid !== String(modalTarget.dressid)) {
+          clearTimeout(modalDebounce);
+          modalDebounce = setTimeout(() => {
+            const fresh = findOpenModalContainer();
+            if (!fresh) return;
+            const cur = fresh.container.querySelector('.filh-modal-panel');
+            if (!cur || cur.dataset.dressid !== String(fresh.dressid)) {
+              renderModalDecisionPanel(fresh.container, fresh.dressid);
+            }
+          }, 45);
         }
+      }
+
+      // Live /explore card sync for BOTH v1 (category tab switches) and v2 (virtualized scroll)
+      if (
+        location.pathname.startsWith('/explore') &&
+        (state.exploreScanActive || (!state.settings.readOnly && state.loggedIn))
+      ) {
+        clearTimeout(v2BadgeDebounce);
+        v2BadgeDebounce = setTimeout(() => badgeNewVirtualizedCards(), 60);
+      }
+
+      // v1 Tag Explorer candidate delta updates
+      if (
+        !isV2Site() &&
+        (location.pathname === '/' || location.pathname === '') &&
+        document.querySelector('.filh-cand-delta')
+      ) {
+        clearTimeout(candDebounce);
+        candDebounce = setTimeout(() => annotateTagExplorerCandidates(false), 180);
       }
     });
 
-    mo.observe(document.body, { childList: true, subtree: true });
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open', 'src']
+    });
+    if (document.documentElement) {
+      const langMo = new MutationObserver(() => {
+        if (I18n.getSiteLang() !== state.currentLang) {
+          handleLanguageChanged();
+        }
+      });
+      langMo.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['lang']
+      });
+    }
 
     window.addEventListener('popstate', () => {
       state.currentPath = location.pathname;
       state.lastScanSummary = '';
+      if (!location.pathname.startsWith('/explore')) {
+        state.exploreScanActive = false;
+      }
       renderToolbar();
     });
 
@@ -2254,6 +2698,28 @@
       if (e.target && e.target.closest && e.target.closest('.explore-outfits .outfit-tabs .tab')) {
         state.lastScanSummary = '';
         renderToolbar();
+      }
+      // On v2 site, only re-sync /api/account when user actually clicks a native wardrobe-mutating button
+      if (isV2Site() && e.target && e.target.closest) {
+        if (e.target.closest('.filh-card-quickbtn')) return;
+        const btn = e.target.closest('button');
+        if (btn && !btn.closest('.filh-toolbar') && !btn.closest('.filh-modal-panel') && !btn.closest('.filh-drawer')) {
+          const isItemCardClick = btn.hasAttribute('data-item');
+          const inSiteDialog = Boolean(btn.closest('dialog[open]:not(.filh-native-dialog)'));
+          const btnText = (btn.textContent || '').trim();
+          const looksLikeWardrobeWrite =
+            /wardrobe|衣柜|衣櫃|tủ|加入|移出|add|remove/i.test(btnText);
+          const shouldSync =
+            (inSiteDialog && !isItemCardClick && looksLikeWardrobeWrite) ||
+            (location.pathname.startsWith('/wardrobe') && isItemCardClick) ||
+            (location.pathname.startsWith('/explore') && !isItemCardClick && looksLikeWardrobeWrite);
+          if (shouldSync) {
+            clearTimeout(v2SyncDebounce);
+            v2SyncDebounce = setTimeout(() => {
+              if (state.ready) refreshWardrobe(false);
+            }, 650);
+          }
+        }
       }
       setTimeout(() => {
         if (I18n.getSiteLang() !== state.currentLang) {
@@ -2273,6 +2739,9 @@
       state.loading = false;
       renderToolbar();
       startObservers();
+      if (location.pathname.startsWith('/explore')) {
+        badgeNewVirtualizedCards();
+      }
     } catch (err) {
       state.loading = false;
       state.error = err.message || t('初始化失败', 'Initialization failed', 'Khởi tạo thất bại');

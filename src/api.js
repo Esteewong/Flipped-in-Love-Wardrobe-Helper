@@ -15,20 +15,20 @@
   const CLEARED_KEY = 'fil_helper_cleared_stages_v1';
 
   const DEFAULT_SETTINGS = {
-    readOnly: false, // Mode B default: allow single-click add/remove; user can toggle ON anytime
+    readOnly: false, // Mode B default (v1 site): allow single-click add/remove; user can toggle ON anytime
     scanFilter: 'all', // 'all' | 'fw' | 'dating'
-    collapsed: false,
-    focusUncleared: false // When true, dating scan & badges focus only on stages NOT yet 3-starred
+    collapsed: true, // Start cleanly as compact AssistiveTouch edge button so nothing is blocked
+    focusUncleared: false, // When true, dating scan & badges focus only on stages NOT yet 3-starred
+    floatSide: 'right', // 'left' | 'right'
+    floatTopPct: 72 // 8..88 (% of viewport height)
   };
 
   function loadSettings() {
-    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 640;
-    const base = Object.assign({}, DEFAULT_SETTINGS, isMobileViewport ? { collapsed: true } : {});
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) return Object.assign({}, base, JSON.parse(raw));
+      if (raw) return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
     } catch (_) {}
-    return base;
+    return Object.assign({}, DEFAULT_SETTINGS);
   }
 
   function saveSettings(settings) {
@@ -163,7 +163,43 @@
   let _lastWriteTs = 0;
   let _writeInFlight = false;
 
-  async function fetchWardrobe() {
+  async function fetchWardrobe(siteVersion = 'v1') {
+    // v2 site schema: cookie-based GET /api/account
+    if (siteVersion === 'v2') {
+      try {
+        const res = await fetch('/api/account', {
+          method: 'GET',
+          credentials: 'same-origin'
+        });
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          return { loggedIn: false, ownedIds: new Set() };
+        }
+        if (!res.ok) {
+          throw new Error(
+            _t(
+              `拉取衣柜失败 (HTTP ${res.status})`,
+              `Failed to load wardrobe (HTTP ${res.status})`,
+              `Không thể tải tủ quần áo (HTTP ${res.status})`
+            )
+          );
+        }
+        const data = await res.json().catch(() => null);
+        if (!data || (!Array.isArray(data.owned) && !data.name)) {
+          return { loggedIn: false, ownedIds: new Set() };
+        }
+        const ownedIds = new Set((data.owned || []).map(Number).filter((n) => !Number.isNaN(n)));
+        return {
+          loggedIn: true,
+          ownedIds,
+          accountName: data.name || '',
+          raw: data
+        };
+      } catch (err) {
+        return { loggedIn: false, ownedIds: new Set(), error: err && err.message ? err.message : null };
+      }
+    }
+
+    // v1 legacy site: JWT Bearer token in localStorage.fil_jwt
     const jwt = getJwt();
     if (!jwt) {
       return { loggedIn: false, ownedIds: new Set() };
@@ -204,8 +240,9 @@
 
   /**
    * Safely add or remove a single outfitId (only when NOT in readOnly mode).
+   * Supports both v1 legacy API (POST /outfit/wardrobe/add|remove) and v2 API (PATCH /api/wardrobe).
    */
-  async function mutateWardrobe(action, outfitId, settings) {
+  async function mutateWardrobe(action, outfitId, settings, siteVersion = 'v1') {
     if (settings && settings.readOnly) {
       throw new Error(
         _t(
@@ -215,13 +252,13 @@
         )
       );
     }
-    const jwt = getJwt();
-    if (!jwt) {
+    const numericId = Number(outfitId);
+    if (!Number.isFinite(numericId) || numericId <= 0) {
       throw new Error(
         _t(
-          '请先登录网站账号后再操作衣柜',
-          'Please sign in first to update your wardrobe.',
-          'Vui lòng đăng nhập trước để cập nhật tủ quần áo.'
+          `无法识别服饰 ID (${outfitId})`,
+          `Invalid outfit ID (${outfitId})`,
+          `ID trang phục không hợp lệ (${outfitId})`
         )
       );
     }
@@ -244,17 +281,46 @@
 
     _writeInFlight = true;
     try {
-      const endpoint = action === 'add' ? '/outfit/wardrobe/add' : '/outfit/wardrobe/remove';
-      const numericId = Number(outfitId);
-      if (!Number.isFinite(numericId) || numericId <= 0) {
+      if (siteVersion === 'v2') {
+        const payload = action === 'add' ? { add: [numericId], remove: [] } : { add: [], remove: [numericId] };
+        const res = await fetch('/api/wardrobe', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(payload)
+        });
+        _lastWriteTs = Date.now();
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          const cleanDetail = String(errText || '').trim().slice(0, 140);
+          throw new Error(
+            _t(
+              `保存失败 (HTTP ${res.status}${cleanDetail ? `: ${cleanDetail}` : ''})`,
+              `Save failed (HTTP ${res.status}${cleanDetail ? `: ${cleanDetail}` : ''})`,
+              `Lưu thất bại (HTTP ${res.status}${cleanDetail ? `: ${cleanDetail}` : ''})`
+            )
+          );
+        }
+        const synced = await fetchWardrobe('v2');
+        return {
+          ownedIds: synced && synced.loggedIn ? synced.ownedIds : new Set(),
+          raw: synced ? synced.raw : null
+        };
+      }
+
+      const jwt = getJwt();
+      if (!jwt) {
         throw new Error(
           _t(
-            `无法识别服饰 ID (${outfitId})`,
-            `Invalid outfit ID (${outfitId})`,
-            `ID trang phục không hợp lệ (${outfitId})`
+            '请先登录网站账号后再操作衣柜',
+            'Please sign in first to update your wardrobe.',
+            'Vui lòng đăng nhập trước để cập nhật tủ quần áo.'
           )
         );
       }
+      const endpoint = action === 'add' ? '/outfit/wardrobe/add' : '/outfit/wardrobe/remove';
       const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'POST',
         headers: {
@@ -278,7 +344,7 @@
         const cleanDetail = String(detail || '').trim().slice(0, 140);
         // If server reports item already added / not in wardrobe (e.g. stale multi-tab state), auto-resync!
         if (res.status === 400 && /already|exist|duplicate|not found|not in/i.test(cleanDetail)) {
-          const synced = await fetchWardrobe();
+          const synced = await fetchWardrobe('v1');
           if (synced && synced.loggedIn) {
             return { ownedIds: synced.ownedIds, raw: synced.raw, alreadySynced: true };
           }
@@ -298,7 +364,7 @@
           raw: data
         };
       }
-      const synced = await fetchWardrobe();
+      const synced = await fetchWardrobe('v1');
       return {
         ownedIds: synced && synced.loggedIn ? synced.ownedIds : new Set(),
         raw: data
